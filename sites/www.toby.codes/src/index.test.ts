@@ -36,6 +36,15 @@ describe("public pages", () => {
     expect(home.status).toBe(200);
     const homeHtml = await home.text();
     expect(homeHtml).toContain('href="/posts"');
+    const search = homeHtml.match(/<form class="site-search"[\s\S]*?<\/form>/)?.[0] ?? "";
+    expect(search).toContain('method="get"');
+    expect(search).toContain('action="https://search.tobys.cloud/"');
+    expect(search).toContain('name="q"');
+    expect(search).toContain('placeholder="Search posts"');
+    expect(search).not.toContain("<button");
+    expect(home.headers.get("content-security-policy")).toContain(
+      "form-action 'self' https://search.tobys.cloud",
+    );
     expect(homeHtml).not.toContain('href="/work"');
     expect(homeHtml).not.toContain("work-grafana-power-usage");
 
@@ -106,6 +115,7 @@ describe("post routes", () => {
     expect(body).not.toContain("visible:");
     expect(body).not.toContain("---");
     expect(body).not.toContain("<nav>");
+    expect(body).not.toContain("site-search");
     expect(body).not.toContain("Toby Lorne");
   });
 

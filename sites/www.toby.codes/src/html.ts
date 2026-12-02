@@ -43,21 +43,52 @@ export function layout(
     <title>Toby Lorne</title>
     <style>
       nav.site-nav {
+        position: relative;
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
-        gap: 0.75rem 1rem;
         justify-content: space-between;
+        gap: 0.75rem 1rem;
       }
       .site-nav-primary,
-      .site-nav-admin {
+      .site-nav-admin,
+      #session-nav {
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
         gap: 0.75rem 1rem;
       }
       .site-nav-admin {
         margin-left: auto;
+      }
+      form.site-search {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: min(16rem, 42%);
+        margin: 0;
+      }
+      nav.site-nav form.site-search input#site-search {
+        box-sizing: border-box;
+        height: calc(0.8125rem * 1.5);
+        margin: 0;
+        padding: 0 0.4rem;
+        font-size: 0.8125rem;
+        line-height: calc(0.8125rem * 1.5 - 2px);
+      }
+      @media (max-width: 42rem) {
+        nav.site-nav { flex-wrap: wrap; }
+        form.site-search {
+          position: static;
+          transform: none;
+          order: 1;
+          flex: 1 0 100%;
+          width: min(16rem, 100%);
+          margin: 0 auto;
+        }
+      }
+      form.site-search input::placeholder {
+        color: currentColor;
+        opacity: 0.62;
       }
     </style>${htmxScript}
   </head>
@@ -70,7 +101,10 @@ export function layout(
           <div class="site-nav-primary">
             <a href="/">About</a>
             <a href="/posts">Posts</a>
-          </div>${authNav}
+          </div>
+          <form class="site-search" role="search" method="get" action="https://search.tobys.cloud/">
+            <input id="site-search" name="q" type="search" placeholder="Search posts" aria-label="Search posts" maxlength="200" enterkeyhint="search">
+          </form>${authNav}
         </nav>
       </header>
     </div>

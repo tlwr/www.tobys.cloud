@@ -1,0 +1,33 @@
+name = "search-index"
+main = "src/indexer.ts"
+compatibility_date = "2026-10-30"
+workers_dev = false
+preview_urls = false
+
+# Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability.issues]
+enabled = true
+
+# Writes go to the same Belgium cluster as queries.
+[placement]
+mode = "targeted"
+region = "gcp:europe-west1"
+
+# No fetch route. Cron is the only trigger.
+[triggers]
+crons = ["0 * * * *"]
+
+# The blog's POSTS namespace. Read the documents here. Do not bind the other
+# sites' namespaces; this worker does not write to KV.
+[[kv_namespaces]]
+binding = "POSTS"
+id = "eee5ba33649d476ba1ae336acec193ce"
+
+[vars]
+TURBOPUFFER_REGION = "gcp-europe-west1"
+TURBOPUFFER_NAMESPACE = "tobys-cloud-documents"
+
+# Management key. Reconciliation also queries, so the key needs read as well as write and admin.
+# Set with `wrangler secret put --config wrangler.index.toml`.
+[secrets]
+required = ["TURBOPUFFER_API_KEY"]

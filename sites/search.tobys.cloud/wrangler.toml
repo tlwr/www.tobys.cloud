@@ -1,0 +1,32 @@
+name = "search"
+main = "src/index.ts"
+compatibility_date = "2026-10-30"
+workers_dev = false
+
+# Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability.issues]
+enabled = true
+
+# The query path is one round trip to Turbopuffer in Belgium. Place the Worker
+# next to that cluster. gcp-us-central1 is compute-constrained; do not use it.
+[placement]
+mode = "targeted"
+region = "gcp:europe-west1"
+
+# custom_domain creates the DNS record. The zone route is required because
+# page-404's *.tobys.cloud/* route would otherwise win over the custom domain.
+[[routes]]
+pattern = "search.tobys.cloud"
+custom_domain = true
+
+[[routes]]
+pattern = "search.tobys.cloud/*"
+zone_name = "tobys.cloud"
+
+[vars]
+TURBOPUFFER_REGION = "gcp-europe-west1"
+TURBOPUFFER_NAMESPACE = "tobys-cloud-documents"
+
+# Read-only Turbopuffer key. Indexing lives on search-index.
+[secrets]
+required = ["TURBOPUFFER_API_KEY"]

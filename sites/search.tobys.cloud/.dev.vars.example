@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local wrangler dev. Do not commit .dev.vars.
+# `wrangler dev` is the request worker: use the read-only key.
+# `wrangler dev --config wrangler.index.toml` is the indexer: use the
+# management key. The indexer also needs read, because it lists ids before writing.
+TURBOPUFFER_API_KEY=

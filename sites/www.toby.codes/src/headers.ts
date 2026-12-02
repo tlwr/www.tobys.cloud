@@ -11,7 +11,7 @@ export function securityHeaders(nonce: string): Record<string, string> {
       "img-src 'self' data: https: https://assets.tobys.cloud",
       "font-src 'self' https://assets.tobys.cloud",
       "connect-src 'self'",
-      "form-action 'self'",
+      "form-action 'self' https://search.tobys.cloud",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "object-src 'none'",
