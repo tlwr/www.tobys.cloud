@@ -5,7 +5,11 @@ describe("pom", () => {
   it("shows the timer form on /", async () => {
     const res = await worker.fetch(new Request("https://pom.tobys.cloud/"));
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('name="minutes"');
+    const html = await res.text();
+    const form = html.match(/<form id="pom"[\s\S]*?<\/form>/)?.[0] ?? "";
+    expect(form).toContain('name="minutes"');
+    expect(form).toContain('id="minutes"');
+    expect(form).toMatch(/<\/p>\s*<p><button[^>]*>start<\/button><\/p>/);
   });
 
   it("starts a timer from a form post", async () => {
@@ -31,7 +35,12 @@ describe("pom", () => {
       new Request("https://pom.tobys.cloud/1700000000000"),
     );
     expect(countdown.status).toBe(200);
-    expect(await countdown.text()).toContain("1700000000000");
+    const html = await countdown.text();
+    expect(html).toContain("1700000000000");
+    expect(html).toContain("setTimeout(finish, remaining)");
+    expect(html).not.toContain("setInterval(() =>");
+    expect(html).not.toContain("alert(");
+    expect(html).toContain('content="0;url=/done"');
   });
 
   it("404s scanner paths instead of returning the form", async () => {

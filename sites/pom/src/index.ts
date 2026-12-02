@@ -32,6 +32,87 @@ function render(body: string): string {
   return baseTemplate[0] + body + baseTemplate[1] + baseTemplate[2];
 }
 
+/** Notify once, from /done. The countdown page sets the flag before redirecting. */
+function doneScript(): string {
+  return `
+            <script>
+            if (sessionStorage.getItem("pom-notified") === "1") {
+              sessionStorage.removeItem("pom-notified");
+            } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+              new Notification("🍅 pom", { body: "done" });
+            } else if (typeof Notification !== "undefined" && Notification.permission !== "denied") {
+              Notification.requestPermission().then((permission) => {
+                if (permission === "granted") new Notification("🍅 pom", { body: "done" });
+              });
+            }
+            </script>`;
+}
+
+/**
+ * One timeout, scheduled from the page load rather than from another timer.
+ * A chained interval is clamped in a background tab, so the notification
+ * never runs. The clock interval is cleared when the tab is hidden.
+ */
+function countdownScript(end: number): string {
+  return `
+            <script>
+            (() => {
+              const end = ${end};
+              const minsElem = document.querySelector("#mins");
+              const secsElem = document.querySelector("#secs");
+              let notified = false;
+
+              const renderClock = () => {
+                const delta = Math.max(0, end - Date.now());
+                const total = Math.ceil(delta / 1000);
+                minsElem.textContent = String(Math.floor(total / 60));
+                secsElem.textContent = String(total % 60);
+                return delta;
+              };
+
+              const finish = () => {
+                if (notified) return;
+                notified = true;
+                try {
+                  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+                    new Notification("🍅 pom", { body: "done" });
+                    sessionStorage.setItem("pom-notified", "1");
+                  }
+                } catch (e) {}
+                location.replace("/done");
+              };
+
+              if (typeof Notification !== "undefined" && Notification.permission === "default") {
+                Notification.requestPermission();
+              }
+
+              const remaining = end - Date.now();
+              if (remaining <= 0) finish();
+              else setTimeout(finish, remaining);
+
+              let clock = 0;
+              const startClock = () => {
+                if (clock) return;
+                const tick = () => {
+                  if (renderClock() <= 0) finish();
+                };
+                tick();
+                clock = setInterval(tick, 1000);
+              };
+              const stopClock = () => {
+                clearInterval(clock);
+                clock = 0;
+              };
+              document.addEventListener("visibilitychange", () => {
+                if (document.hidden) stopClock();
+                else startClock();
+              });
+              if (document.hidden) renderClock();
+              else startClock();
+            })();
+            </script>`;
+}
+
 function plain(status: number, body: string): Response {
   return new Response(body, {
     status,
@@ -77,77 +158,44 @@ export default {
 
     if (pathname === "/done") {
       body = `
-            done
-
-            <script type="text/javascript">
-            Notification.requestPermission();
-            new Notification(
-                "🍅 pom",
-                { body: "done" },
-            );
-            </script>
-
+            <p>done</p>
+            ${doneScript()}
             <form action="/">
-                <button>reset</button>
+                <p><button class="btn" type="submit">reset</button></p>
             </form>
             `;
     } else if (/^\/\d+$/.test(pathname)) {
-      const ts = parseInt(pathname.replace("/", ""), 10);
-      const end = new Date(ts);
-      let delta = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000));
+      const end = parseInt(pathname.replace("/", ""), 10);
+      const seconds = Math.max(0, Math.ceil((end - Date.now()) / 1000));
 
       body = `
-            <template id="end-ts">
-            ${end.getTime()}
-            </template>
-
-            <meta http-equiv="refresh" content="${delta}; URL='/done" />
-
-            <span id="mins"></span>m
-            <span id="secs"></span>s
-
-            <script type="text/javascript">
-                Notification.requestPermission();
-
-                const endTXT = document.querySelector("#end-ts");
-                const endTS = parseInt(endTXT.innerHTML, 10);
-                const end = new Date(endTS);
-
-                const minsElem = document.querySelector("#mins");
-                const secsElem = document.querySelector("#secs");
-
-                setInterval(() => {
-                    const now = new Date();
-                    const delta = end.getTime() - now.getTime();
-
-                    if (delta <= 0) {
-                        alert("done");
-                    }
-
-                    let mins, secs;
-
-                    secs = delta / 1000;
-                    mins = Math.floor(secs / 60);
-                    secs = Math.floor(secs % 60);
-
-                    minsElem.innerText = mins;
-                    secsElem.innerText = secs;
-                }, 100);
-            </script>
-
+            <meta http-equiv="refresh" content="${seconds};url=/done">
+            <p><span id="mins"></span>m <span id="secs"></span>s</p>
+            ${countdownScript(end)}
             <form action="/">
-                <button>reset</button>
+                <p><button class="btn" type="submit">reset</button></p>
             </form>
             `;
     } else if (pathname === "/") {
       body = `
-                <form method="POST">
-                <label for="minutes">Time (minutes)</label>
-                <input type="number"
-                    name="minutes"
-                    value="25" min="5" max="60" step="5"/>
-                <button id="start">start</button>
-                </form>
+            <form id="pom" method="POST" action="/">
+                <p>
+                  <label for="minutes">Time (minutes)</label>
+                  <input class="field" id="minutes" name="minutes" type="number" value="25" min="5" max="60" step="5">
+                </p>
+                <p><button class="btn" id="start" type="submit">start</button></p>
+            </form>
+            <script>
+            (() => {
+              const form = document.querySelector("#pom");
+              if (!form || typeof Notification === "undefined") return;
+              form.addEventListener("submit", (event) => {
+                if (Notification.permission !== "default") return;
+                event.preventDefault();
+                Notification.requestPermission().finally(() => form.submit());
+              });
+            })();
+            </script>
             `;
     } else {
       return plain(404, "Not found");
