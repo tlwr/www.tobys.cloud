@@ -8,6 +8,11 @@ workers_dev = false
 [observability.issues]
 enabled = true
 
+# Export logs to the production OTLP destination (logs-ingest.tobys.cloud).
+[observability.logs]
+enabled = true
+destinations = ["logs-ingest-spike"]
+
 [vars]
 AUTH_ISSUER = "https://auth.tobys.cloud"
 

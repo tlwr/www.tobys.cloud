@@ -5,6 +5,7 @@ export default defineConfig({
 		name: "logs-ingest",
 		compatibilityDate: "2026-12-03",
 		workersDev: false,
+		// Issues only. Do not add logs export to logs-ingest-spike; this worker is that destination.
 		observability: {
 			issues: {
 				enabled: true,

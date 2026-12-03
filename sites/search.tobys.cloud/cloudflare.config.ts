@@ -9,6 +9,10 @@ export default defineConfig({
 			issues: {
 				enabled: true,
 			},
+			logs: {
+				enabled: true,
+				destinations: ["logs-ingest-spike"],
+			},
 		},
 		entrypoint: "src/index.ts",
 		domains: ["search.tobys.cloud"],

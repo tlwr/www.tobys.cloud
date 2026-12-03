@@ -13,6 +13,10 @@ export default defineConfig({
 			issues: {
 				enabled: true,
 			},
+			logs: {
+				enabled: true,
+				destinations: ["logs-ingest-spike"],
+			},
 		},
 		compatibilityFlags: [
 			"nodejs_compat",
