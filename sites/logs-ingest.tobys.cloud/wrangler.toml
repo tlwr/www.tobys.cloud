@@ -1,0 +1,53 @@
+name = "logs-ingest"
+main = "src/index.ts"
+compatibility_date = "2026-12-03"
+workers_dev = false
+preview_urls = false
+
+# Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+# Do not enable [observability.logs]. This worker is the export destination;
+# shipping its own logs here would loop. Records whose service is logs-ingest
+# are dropped in the handler as well.
+[observability.issues]
+enabled = true
+
+# Writes go to the Belgium turbopuffer cluster. gcp-us-central1 is
+# compute-constrained; do not use it.
+[placement]
+mode = "targeted"
+region = "gcp:europe-west1"
+
+# custom_domain creates the DNS record. The zone route is required because
+# page-404's *.tobys.cloud/* route would otherwise win over the custom domain.
+[[routes]]
+pattern = "logs-ingest.tobys.cloud"
+custom_domain = true
+
+[[routes]]
+pattern = "logs-ingest.tobys.cloud/*"
+zone_name = "tobys.cloud"
+
+# Daily delete of rows older than RETENTION_DAYS.
+[triggers]
+crons = ["0 3 * * *"]
+
+[vars]
+TURBOPUFFER_REGION = "gcp-europe-west1"
+TURBOPUFFER_NAMESPACE = "worker-logs"
+RETENTION_DAYS = "30"
+
+# One sqlite object batches exports before the turbopuffer upsert.
+# getByName uses locationHint "weur" so it sits near the Belgium cluster.
+[[durable_objects.bindings]]
+name = "LOG_BUFFER"
+class_name = "LogBuffer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LogBuffer"]
+
+# INGEST_TOKEN authenticates the Workers Observability destination.
+# TURBOPUFFER_API_KEY is a dedicated write key (upsert and delete documents).
+# It is not one of the search.tobys.cloud keys.
+[secrets]
+required = ["INGEST_TOKEN", "TURBOPUFFER_API_KEY"]
