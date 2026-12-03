@@ -61,9 +61,52 @@ describe("severity and time", () => {
     }
   });
 
-  it("converts timeUnixNano without losing the millisecond", () => {
+  it("converts timeUnixNano from a digit string or a finite number", () => {
     expect(nanosToIso("1796295931196000000")).toBe("2026-12-03T11:05:31.196Z");
-    expect(nanosToIso(1796295931196000000)).toBeUndefined();
+    expect(nanosToIso(1796295931196000000)).toBe("2026-12-03T11:05:31.196Z");
+    const fromScientific = nanosToIso("1.796295931196e+18");
+    expect(fromScientific).toBe(nanosToIso(1.796295931196e18));
+    expect(fromScientific).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(nanosToIso("nope")).toBeUndefined();
+    expect(nanosToIso(Number.POSITIVE_INFINITY)).toBeUndefined();
+  });
+
+  it("keeps a record whose timestamp is a number, or only observedTimeUnixNano", async () => {
+    const numeric = await rowsFromPayload(record({ timeUnixNano: 1796295931196000000 }));
+    expect(numeric).toHaveLength(1);
+    expect(numeric[0].timestamp).toBe("2026-12-03T11:05:31.196Z");
+
+    const observedString = record();
+    const stringRecord = (
+      observedString as { resourceLogs: { scopeLogs: { logRecords: Record<string, unknown>[] }[] }[] }
+    ).resourceLogs[0].scopeLogs[0].logRecords[0];
+    delete stringRecord.timeUnixNano;
+    stringRecord.observedTimeUnixNano = "1796295931196000000";
+    const fromString = await rowsFromPayload(observedString);
+    expect(fromString).toHaveLength(1);
+    expect(fromString[0].timestamp).toBe("2026-12-03T11:05:31.196Z");
+
+    const observedNumber = record();
+    const numberRecord = (
+      observedNumber as { resourceLogs: { scopeLogs: { logRecords: Record<string, unknown>[] }[] }[] }
+    ).resourceLogs[0].scopeLogs[0].logRecords[0];
+    delete numberRecord.timeUnixNano;
+    numberRecord.observedTimeUnixNano = 1796295931196000000;
+    const fromNumber = await rowsFromPayload(observedNumber);
+    expect(fromNumber).toHaveLength(1);
+    expect(fromNumber[0].timestamp).toBe("2026-12-03T11:05:31.196Z");
+  });
+
+  it("omits a blank query", async () => {
+    for (const query of ["", "   "]) {
+      const rows = await rowsFromPayload(
+        record({
+          attributes: [{ key: "url.query", value: { stringValue: query } }],
+        }),
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).not.toHaveProperty("query");
+    }
   });
 });
 

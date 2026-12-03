@@ -147,10 +147,34 @@ export function levelFromSeverity(text: unknown, severityNumber: unknown): strin
   return undefined;
 }
 
-/** Milliseconds from an OTLP uint64 nanosecond string. The value does not fit in a JS number. */
+/**
+ * Nanoseconds as a digit string. A digit string is kept as written.
+ * A finite JSON number, or a stringified one, is accepted too; past
+ * Number.MAX_SAFE_INTEGER the float has already rounded.
+ */
+function nanosDigits(value: unknown): string | undefined {
+  if (typeof value === "number") return digitsFromFinite(value);
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) return trimmed.length <= 20 ? trimmed : undefined;
+  if (!/^\d+(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) return undefined;
+  return digitsFromFinite(Number(trimmed));
+}
+
+function digitsFromFinite(value: number): string | undefined {
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  const whole = Math.trunc(value);
+  const text = Number.isSafeInteger(whole) ? String(whole) : whole.toFixed(0);
+  if (!/^\d+$/.test(text) || text.length > 20) return undefined;
+  return text;
+}
+
+/** UTC timestamp from OTLP timeUnixNano / observedTimeUnixNano. */
 export function nanosToIso(value: unknown): string | undefined {
-  if (typeof value !== "string" || !/^\d+$/.test(value) || value.length > 20) return undefined;
-  const msText = value.length > 6 ? value.slice(0, -6) : "0";
+  const digits = nanosDigits(value);
+  if (!digits) return undefined;
+  const msText = digits.length > 6 ? digits.slice(0, -6) : "0";
   if (msText.length > 16) return undefined;
   const ms = Number(msText);
   if (!Number.isSafeInteger(ms)) return undefined;
@@ -222,7 +246,7 @@ async function rowFromRecord(
     nonEmpty(asString(resourceAttrs["service.name"]));
   if (service === SELF_SERVICE) return undefined;
 
-  const timestamp = nanosToIso(record.timeUnixNano);
+  const timestamp = nanosToIso(record.timeUnixNano) ?? nanosToIso(record.observedTimeUnixNano);
   if (!timestamp) return undefined;
 
   const recordAttrs = attributesToMap(record.attributes);
@@ -241,7 +265,7 @@ async function rowFromRecord(
   const sorted = sortValue(leftovers);
   const attrsJson = isObject(sorted) ? fitJson(sorted, ATTRS_MAX_BYTES) : undefined;
 
-  const query = asString(merged["url.query"]);
+  const query = nonEmpty(asString(merged["url.query"]));
   const row: LogRow = {
     id: await documentId(invocationId, rayId, seq, `${timestamp}\n${index}\n${message ?? ""}`),
     timestamp,

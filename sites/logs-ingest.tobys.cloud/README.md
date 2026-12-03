@@ -1,6 +1,6 @@
 # logs-ingest.tobys.cloud
 
-Receives [Workers Observability](https://developers.cloudflare.com/workers/observability/exporting-opentelemetry-data/)
+Receives [Workers Observability](https://developers.cloudflare.com/workers/observability/opentelemetry-export/)
 OpenTelemetry log exports and writes one row per log record to
 [Turbopuffer](https://turbopuffer.com).
 
@@ -10,7 +10,7 @@ OpenTelemetry log exports and writes one row per log record to
 | Route | `POST /v1/logs` on logs-ingest.tobys.cloud |
 | Namespace | `worker-logs` (`TURBOPUFFER_NAMESPACE`) |
 | Region | `gcp-europe-west1` (Belgium), same cluster as search |
-| Retention | daily cron deletes rows with `timestamp` older than `RETENTION_DAYS` (default 30) |
+| Retention | cron `0 3 * * *` UTC (04:00 or 05:00 Europe/Amsterdam) deletes rows with `timestamp` older than `RETENTION_DAYS` (default 30) |
 | Batching | one Durable Object, flushed at 200 rows or after 5 seconds |
 
 The request Worker is placed in `gcp:europe-west1`, next to that cluster.
