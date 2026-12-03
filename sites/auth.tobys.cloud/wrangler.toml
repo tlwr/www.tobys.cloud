@@ -5,6 +5,9 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability]
+enabled = true
+
 [observability.issues]
 enabled = true
 

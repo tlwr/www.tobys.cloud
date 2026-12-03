@@ -91,6 +91,9 @@ to that site's `wrangler.toml` and redeploy. Do not add it to the logs-ingest
 Worker itself.
 
 ```toml
+[observability]
+enabled = true
+
 [observability.logs]
 enabled = true
 destinations = ["logs-ingest"]

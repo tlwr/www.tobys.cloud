@@ -5,6 +5,7 @@ export default defineConfig({
 		name: "nines",
 		compatibilityDate: "2025-04-02",
 		observability: {
+			enabled: true,
 			issues: {
 				enabled: true,
 			},

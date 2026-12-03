@@ -5,6 +5,7 @@ export default defineConfig({
 		name: "vink-club",
 		compatibilityDate: "2025-04-02",
 		observability: {
+			enabled: true,
 			issues: {
 				enabled: true,
 			},
