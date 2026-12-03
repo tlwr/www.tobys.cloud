@@ -1,8 +1,11 @@
 import { authorized } from "./auth";
+import { BUFFER_LOCATION, BUFFER_NAME } from "./buffer";
 import { retentionDays, turbopufferEnv, type Env } from "./env";
 import { PayloadError, rowsFromPayload } from "./otlp";
 import { retentionFilter } from "./retention";
-import { deleteByFilter, TurbopufferError, upsertLogs } from "./turbopuffer";
+import { deleteByFilter, TurbopufferError } from "./turbopuffer";
+
+export { LogBuffer } from "./buffer";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
@@ -124,7 +127,8 @@ const worker = {
       const jsonBytes = isGzip(bytes) ? await gunzip(bytes) : bytes;
       const rows = await rowsFromPayload(parseJson(jsonBytes));
       if (rows.length === 0) return json(200, {});
-      await upsertLogs(turbopufferEnv(env), rows);
+      // Stored in the buffer before this returns. Turbopuffer sees a later batch.
+      await env.LOG_BUFFER.getByName(BUFFER_NAME, { locationHint: BUFFER_LOCATION }).enqueue(rows);
       return json(200, {});
     } catch (error) {
       if (error instanceof HttpError) return json(error.status, { error: error.message });

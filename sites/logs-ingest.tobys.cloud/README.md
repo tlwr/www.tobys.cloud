@@ -11,6 +11,7 @@ OpenTelemetry log exports and writes one row per log record to
 | Namespace | `worker-logs` (`TURBOPUFFER_NAMESPACE`) |
 | Region | `gcp-europe-west1` (Belgium), same cluster as search |
 | Retention | daily cron deletes rows with `timestamp` older than `RETENTION_DAYS` (default 30) |
+| Batching | one Durable Object, flushed at 200 rows or after 5 seconds |
 
 The request Worker is placed in `gcp:europe-west1`, next to that cluster.
 `gcp-us-central1` is compute-constrained; do not use it.
@@ -18,6 +19,12 @@ The request Worker is placed in `gcp:europe-west1`, next to that cluster.
 Live exports are gzip-compressed even when `Content-Type` is `application/json`
 (the body starts with `1f 8b`). The destination preflight is plain JSON. Both
 are accepted. An empty `{"resourceLogs":[]}` returns `200 {}` and does not write.
+
+Rows are stored in the `LogBuffer` Durable Object before the request returns 200.
+The object flushes one turbopuffer `upsert_rows` at 200 rows, or 5 seconds after
+the first row in the batch. A failed flush stays in the object and the alarm
+retries it. Document ids are stable, so a repeated upsert overwrites the same row.
+The object is created with location hint `weur`, next to the Belgium cluster.
 
 This worker does not export its own logs. A destination pointed at itself would
 loop. Records whose service is `logs-ingest` are dropped if they arrive anyway.

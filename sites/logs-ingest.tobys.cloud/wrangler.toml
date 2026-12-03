@@ -36,6 +36,16 @@ TURBOPUFFER_REGION = "gcp-europe-west1"
 TURBOPUFFER_NAMESPACE = "worker-logs"
 RETENTION_DAYS = "30"
 
+# One sqlite object batches exports before the turbopuffer upsert.
+# getByName uses locationHint "weur" so it sits near the Belgium cluster.
+[[durable_objects.bindings]]
+name = "LOG_BUFFER"
+class_name = "LogBuffer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LogBuffer"]
+
 # INGEST_TOKEN authenticates the Workers Observability destination.
 # TURBOPUFFER_API_KEY is a dedicated write key (upsert and delete documents).
 # It is not one of the search.tobys.cloud keys.

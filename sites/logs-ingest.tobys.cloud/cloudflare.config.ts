@@ -30,6 +30,10 @@ export default defineConfig({
 			RETENTION_DAYS: bindings.text("30"),
 			INGEST_TOKEN: bindings.secret(),
 			TURBOPUFFER_API_KEY: bindings.secret(),
+			LOG_BUFFER: bindings.durableObject({
+				class_name: "LogBuffer",
+				storage: "sqlite",
+			}),
 		},
 	},
 });

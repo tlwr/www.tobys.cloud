@@ -1,12 +1,40 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "./env";
 import worker, { MAX_BODY_BYTES } from "./index";
-import { LOG_SCHEMA } from "./turbopuffer";
 
 const TOKEN = "ingest-secret";
 const SCRIPT_VERSION = "3f1c2b4a-5d6e-4789-a012-3456789abcde";
 const INVOCATION = "38cf37f873b6698e5c52661b03132f47";
 const RAY = "a64218c1ca5a88dc";
+
+type SeenBuffer = {
+  name: string;
+  locationHint: string | undefined;
+  batches: Record<string, unknown>[][];
+};
+
+let seen: SeenBuffer;
+
+function bufferBinding(
+  enqueue?: (rows: Record<string, unknown>[]) => Promise<void>,
+): Env["LOG_BUFFER"] {
+  seen = { name: "", locationHint: undefined, batches: [] };
+  return {
+    getByName(name: string, options?: { locationHint?: string }) {
+      seen.name = name;
+      seen.locationHint = options?.locationHint;
+      return {
+        enqueue: async (rows: Record<string, unknown>[]) => {
+          if (enqueue) {
+            await enqueue(rows);
+            return;
+          }
+          seen.batches.push(rows);
+        },
+      };
+    },
+  } as unknown as Env["LOG_BUFFER"];
+}
 
 function env(overrides: Partial<Env> = {}): Env {
   return {
@@ -15,6 +43,7 @@ function env(overrides: Partial<Env> = {}): Env {
     TURBOPUFFER_REGION: "gcp-europe-west1",
     TURBOPUFFER_NAMESPACE: "worker-logs",
     RETENTION_DAYS: "30",
+    LOG_BUFFER: bufferBinding(),
     ...overrides,
   };
 }
@@ -211,46 +240,37 @@ describe("POST /v1/logs", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("maps a plain JSON page-404 export into one upsert", async () => {
-    await expectMapped(JSON.stringify(page404Export()));
+  it("buffers a plain JSON page-404 export without writing yet", async () => {
+    await expectBuffered(JSON.stringify(page404Export()));
   });
 
   it("maps a gzip export sent as application/json", async () => {
     const gzipped = await gzipJson(page404Export());
     expect(gzipped[0]).toBe(0x1f);
     expect(gzipped[1]).toBe(0x8b);
-    await expectMapped(gzipped);
+    await expectBuffered(gzipped);
   });
 
-  it("returns 502 when turbopuffer rejects the write", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async () => new Response("unavailable", { status: 503 })),
-    );
-    const res = await post(JSON.stringify(page404Export()));
-    expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: "write failed" });
-  });
-
-  it("returns 502 when the turbopuffer request throws", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async () => {
-        throw new Error("network");
-      }),
-    );
-    const failed = await post(JSON.stringify(page404Export()));
-    expect(failed.status).toBe(502);
-
-    const unconfigured = await worker.fetch(
+  it("returns 502 when the buffer cannot store the batch", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      throw new Error("turbopuffer should not be called");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await worker.fetch(
       new Request("https://logs-ingest.tobys.cloud/v1/logs", {
         method: "POST",
         headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
         body: JSON.stringify(page404Export()),
       }),
-      env({ TURBOPUFFER_API_KEY: "" }),
+      env({
+        LOG_BUFFER: bufferBinding(async () => {
+          throw new Error("flush failed");
+        }),
+      }),
     );
-    expect(unconfigured.status).toBe(502);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "write failed" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("drops logs-ingest records and writes the rest", async () => {
@@ -273,19 +293,12 @@ describe("POST /v1/logs", () => {
     const mixed = {
       resourceLogs: [self.resourceLogs[0], (page404Export() as { resourceLogs: unknown[] }).resourceLogs[0]],
     };
-    const calls: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async (_input, init) => {
-        calls.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ rows_affected: 1 });
-      }),
-    );
     const res = await post(JSON.stringify(mixed));
     expect(res.status).toBe(200);
-    const written = calls[0] as { upsert_rows: { service?: string }[] };
-    expect(written.upsert_rows).toHaveLength(1);
-    expect(written.upsert_rows[0].service).toBe("page-404");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(seen.batches).toHaveLength(1);
+    expect(seen.batches[0]).toHaveLength(1);
+    expect(seen.batches[0][0]?.service).toBe("page-404");
   });
 
   it("scrubs secrets, headers, and client IPs before writing", async () => {
@@ -337,16 +350,14 @@ describe("POST /v1/logs", () => {
       ],
     };
 
-    let written = "";
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async (_input, init) => {
-        written = String(init?.body);
-        return jsonResponse({ rows_affected: 1 });
-      }),
-    );
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      throw new Error("turbopuffer should not be called");
+    });
+    vi.stubGlobal("fetch", fetchMock);
     const res = await post(JSON.stringify(payload));
     expect(res.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const written = JSON.stringify(seen.batches);
     for (const secret of [
       "s3cret",
       "user@example.com",
@@ -365,7 +376,7 @@ describe("POST /v1/logs", () => {
       expect(written).not.toContain(secret);
     }
 
-    const row = (JSON.parse(written) as { upsert_rows: Record<string, unknown>[] }).upsert_rows[0];
+    const row = seen.batches[0][0];
     expect(row.message).toBe(
       "GET https://oct-5.tobys.cloud/path?token=REDACTED&x=REDACTED [redacted-email] tpuf_REDACTED Bearer REDACTED REDACTED_JWT from 203.0.113.0",
     );
@@ -392,26 +403,19 @@ describe("POST /v1/logs", () => {
   });
 });
 
-async function expectMapped(body: BodyInit): Promise<void> {
-  let captured: { url: string; init: RequestInit | undefined } | undefined;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>(async (input, init) => {
-      captured = { url: String(input), init };
-      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer write-key");
-      return jsonResponse({ rows_affected: 1 });
-    }),
-  );
+async function expectBuffered(body: BodyInit): Promise<void> {
+  const fetchMock = vi.fn<typeof fetch>(async () => {
+    throw new Error("turbopuffer should not be called");
+  });
+  vi.stubGlobal("fetch", fetchMock);
   const res = await post(body);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({});
-  expect(captured?.url).toBe("https://gcp-europe-west1.turbopuffer.com/v2/namespaces/worker-logs");
-  const written = JSON.parse(String(captured?.init?.body)) as {
-    upsert_rows: Record<string, unknown>[];
-    schema: typeof LOG_SCHEMA;
-  };
-  expect(written.upsert_rows).toHaveLength(1);
-  const row = written.upsert_rows[0];
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(seen.name).toBe("worker-logs");
+  expect(seen.locationHint).toBe("weur");
+  expect(seen.batches).toHaveLength(1);
+  const row = seen.batches[0][0];
   expect(row).toMatchObject({
     id: `${INVOCATION}:0`,
     timestamp: "2026-12-03T11:05:31.196Z",
@@ -441,28 +445,6 @@ async function expectMapped(body: BodyInit): Promise<void> {
     "user_agent.original": "Mozilla/5.0",
   });
   expect(new TextEncoder().encode(String(row.id)).byteLength).toBeLessThan(64);
-  expect(written.schema).toEqual(LOG_SCHEMA);
-  expect(written.schema.message).toEqual({
-    type: "string",
-    full_text_search: true,
-    filterable: false,
-  });
-  expect(written.schema.exception_name).toEqual({
-    type: "string",
-    full_text_search: true,
-    filterable: false,
-  });
-  expect(written.schema.exception_message).toEqual({
-    type: "string",
-    full_text_search: true,
-    filterable: false,
-  });
-  expect(written.schema.stack).toEqual({ type: "string", filterable: false });
-  expect(written.schema.url.filterable).toBe(false);
-  expect(written.schema.query.filterable).toBe(false);
-  expect(written.schema.attrs_json.filterable).toBe(false);
-  expect(written.schema.timestamp).toEqual({ type: "datetime", filterable: true });
-  expect(written.schema.service.filterable).toBe(true);
 }
 
 describe("retention", () => {

@@ -1,3 +1,5 @@
+import type { LogBuffer } from "./buffer";
+
 export type TurbopufferEnv = {
   TURBOPUFFER_API_KEY?: string;
   TURBOPUFFER_REGION: string;
@@ -10,6 +12,7 @@ export type Env = {
   TURBOPUFFER_REGION?: string;
   TURBOPUFFER_NAMESPACE?: string;
   RETENTION_DAYS?: string;
+  LOG_BUFFER: DurableObjectNamespace<LogBuffer>;
 };
 
 export const DEFAULT_REGION = "gcp-europe-west1";
