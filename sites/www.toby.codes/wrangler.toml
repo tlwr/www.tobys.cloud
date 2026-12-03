@@ -6,6 +6,9 @@ compatibility_date = "2025-04-02"
 # does not engage Workers Cache (Cf-Cache-Status missing, Cache-Tag leaked).
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability]
+enabled = true
+
 [observability.issues]
 enabled = true
 

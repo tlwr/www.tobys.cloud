@@ -10,6 +10,7 @@ export default defineConfig({
 		name: "www-toby-codes",
 		compatibilityDate: "2025-04-02",
 		observability: {
+			enabled: true,
 			issues: {
 				enabled: true,
 			},

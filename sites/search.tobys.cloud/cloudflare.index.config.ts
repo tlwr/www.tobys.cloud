@@ -7,6 +7,7 @@ export default defineConfig({
 		compatibilityDate: "2026-10-30",
 		workersDev: false,
 		observability: {
+			enabled: true,
 			issues: {
 				enabled: true,
 			},

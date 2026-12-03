@@ -4,6 +4,9 @@ compatibility_date = "2025-04-02"
 workers_dev = false
 
 # This Worker's own failures still notify #alerts, after this same filter.
+[observability]
+enabled = true
+
 [observability.issues]
 enabled = true
 

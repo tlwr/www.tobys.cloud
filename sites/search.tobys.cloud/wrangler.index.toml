@@ -5,6 +5,9 @@ workers_dev = false
 preview_urls = false
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability]
+enabled = true
+
 [observability.issues]
 enabled = true
 

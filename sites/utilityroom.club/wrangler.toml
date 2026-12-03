@@ -3,6 +3,9 @@ main = "src/index.tsx"
 compatibility_date = "2025-04-02"
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
+[observability]
+enabled = true
+
 [observability.issues]
 enabled = true
 
