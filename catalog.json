@@ -7,7 +7,8 @@
     "vink": "vink.club",
     "assets": "assets.tobys.cloud",
     "ip": "what-is-my-ip",
-    "search": "search.tobys.cloud"
+    "search": "search.tobys.cloud",
+    "logs": "logs-ingest.tobys.cloud"
   },
   "packages": [
     {
@@ -132,6 +133,14 @@
       "name": "search.tobys.cloud",
       "path": "sites/search.tobys.cloud",
       "depends": ["ui"],
+      "node": "20",
+      "install": "npm ci",
+      "ci": ["typecheck", "test"]
+    },
+    {
+      "name": "logs-ingest.tobys.cloud",
+      "path": "sites/logs-ingest.tobys.cloud",
+      "depends": [],
       "node": "20",
       "install": "npm ci",
       "ci": ["typecheck", "test"]

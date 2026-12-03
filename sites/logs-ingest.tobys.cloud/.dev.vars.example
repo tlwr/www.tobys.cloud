@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local wrangler dev. Do not commit .dev.vars.
+# INGEST_TOKEN is the bearer Cloudflare sends on the log export.
+# TURBOPUFFER_API_KEY is a dedicated write key that can upsert and delete
+# documents in the worker-logs namespace. Do not reuse a search key.
+INGEST_TOKEN=
+TURBOPUFFER_API_KEY=

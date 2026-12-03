@@ -1,0 +1,24 @@
+{
+  "name": "logs-ingest-tobys-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "logs-ingest.tobys.cloud — Workers Observability log export into turbopuffer",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "cf-typegen": "wrangler types"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "cf": "1.0.0-beta.26",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18",
+    "wrangler": "4.156.0"
+  },
+  "overrides": {
+    "sharp": "0.35.5"
+  }
+}

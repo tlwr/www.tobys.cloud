@@ -1,0 +1,35 @@
+import { bindings, defineConfig, triggers } from "cf/config";
+
+export default defineConfig({
+	worker: {
+		name: "logs-ingest",
+		compatibilityDate: "2026-12-03",
+		workersDev: false,
+		observability: {
+			issues: {
+				enabled: true,
+			},
+		},
+		entrypoint: "src/index.ts",
+		domains: ["logs-ingest.tobys.cloud"],
+		placement: {
+			region: "gcp:europe-west1",
+		},
+		triggers: [
+			triggers.fetch({
+				pattern: "logs-ingest.tobys.cloud/*",
+				zone: "tobys.cloud",
+			}),
+			triggers.scheduled({
+				schedule: "0 3 * * *",
+			}),
+		],
+		env: {
+			TURBOPUFFER_REGION: bindings.text("gcp-europe-west1"),
+			TURBOPUFFER_NAMESPACE: bindings.text("worker-logs"),
+			RETENTION_DAYS: bindings.text("30"),
+			INGEST_TOKEN: bindings.secret(),
+			TURBOPUFFER_API_KEY: bindings.secret(),
+		},
+	},
+});
