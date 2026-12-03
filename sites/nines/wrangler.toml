@@ -9,7 +9,7 @@ enabled = true
 # Export logs to the production OTLP destination (logs-ingest.tobys.cloud).
 [observability.logs]
 enabled = true
-destinations = ["logs-ingest-spike"]
+destinations = ["logs-ingest"]
 
 [[routes]]
 pattern = "nines.tobys.cloud/*"

@@ -15,7 +15,7 @@ export default defineConfig({
 			},
 			logs: {
 				enabled: true,
-				destinations: ["logs-ingest-spike"],
+				destinations: ["logs-ingest"],
 			},
 		},
 		entrypoint: "src/index.tsx",
