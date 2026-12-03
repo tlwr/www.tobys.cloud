@@ -6,6 +6,11 @@ compatibility_date = "2025-04-02"
 [observability.issues]
 enabled = true
 
+# Export logs to the production OTLP destination (logs-ingest.tobys.cloud).
+[observability.logs]
+enabled = true
+destinations = ["logs-ingest"]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

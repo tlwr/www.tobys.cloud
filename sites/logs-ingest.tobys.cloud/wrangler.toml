@@ -5,9 +5,9 @@ workers_dev = false
 preview_urls = false
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
-# Do not enable [observability.logs]. This worker is the export destination;
-# shipping its own logs here would loop. Records whose service is logs-ingest
-# are dropped in the handler as well.
+# Do not enable [observability.logs] or set destinations = ["logs-ingest"].
+# This worker is that destination; exporting its own logs would loop. Records
+# whose service is logs-ingest are dropped in the handler as well.
 [observability.issues]
 enabled = true
 

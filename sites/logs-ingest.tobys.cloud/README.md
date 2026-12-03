@@ -85,14 +85,15 @@ cf observability issues automations create \
 
 ## Enabling export on another site
 
-Point a Workers Observability destination at `https://logs-ingest.tobys.cloud/v1/logs`
-with `INGEST_TOKEN`, then add this to that site's `wrangler.toml` and redeploy.
-Use the destination's name. Do not add it to logs-ingest itself.
+Point a Workers Observability destination named `logs-ingest` at
+`https://logs-ingest.tobys.cloud/v1/logs` with `INGEST_TOKEN`, then add this
+to that site's `wrangler.toml` and redeploy. Do not add it to the logs-ingest
+Worker itself.
 
 ```toml
 [observability.logs]
 enabled = true
-destinations = ["<dest name>"]
+destinations = ["logs-ingest"]
 head_sampling_rate = 1
 persist = false
 invocation_logs = true

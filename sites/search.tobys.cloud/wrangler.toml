@@ -7,6 +7,11 @@ workers_dev = false
 [observability.issues]
 enabled = true
 
+# Export logs to the production OTLP destination (logs-ingest.tobys.cloud).
+[observability.logs]
+enabled = true
+destinations = ["logs-ingest"]
+
 # The query path is one round trip to Turbopuffer in Belgium. Place the Worker
 # next to that cluster. gcp-us-central1 is compute-constrained; do not use it.
 [placement]
