@@ -1,0 +1,36 @@
+---
+# apt-get upgrade. Does not dist-upgrade and does not reboot.
+# apt_keys are copied from ansible/keys before the upgrade.
+- name: Upgrade installed packages
+  hosts: fleet
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install apt repository keys
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../keys/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop: "{{ apt_keys | default([]) }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      when: apt_keys | default([]) | length > 0
+      tags: [keys]
+
+    - name: Update package lists and upgrade installed packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+        cache_valid_time: 0
+
+    - name: Check for a pending reboot
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_required
+
+    - name: Report a pending reboot
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} has /var/run/reboot-required.
+          This playbook does not reboot.
+      when: reboot_required.stat.exists

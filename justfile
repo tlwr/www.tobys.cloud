@@ -72,6 +72,14 @@ fonts-pull:
 fonts-push:
     node tools/fonts.mjs push
 
+# Read-only checks on the Tailscale fleet (ansible/)
+ansible-check:
+    cd ansible && ansible-playbook playbooks/check.yml
+
+# Apt upgrade on the Tailscale fleet. Does not reboot.
+ansible-update:
+    cd ansible && ansible-playbook playbooks/update.yml
+
 [private]
 _each action *sites:
     #!/usr/bin/env bash

@@ -1,0 +1,52 @@
+---
+# Read-only. Fails when / is over 90% full, or ssh, tailscaled, or Nomad is down.
+- name: Check the fleet
+  hosts: fleet
+  become: false
+  gather_facts: true
+  tasks:
+    - name: Root filesystem has free space
+      ansible.builtin.assert:
+        that:
+          - item.size_total > 0
+          - (item.size_available / item.size_total) > 0.10
+        fail_msg: >-
+          {{ inventory_hostname }}:/ has
+          {{ (item.size_available / 1024 / 1024) | int }} MiB free
+      loop: "{{ ansible_facts['mounts'] }}"
+      when: item.mount == "/"
+      loop_control:
+        label: "{{ item.mount }}"
+
+    - name: Required services are active
+      ansible.builtin.command: systemctl is-active {{ item }}
+      loop:
+        - ssh.service
+        - tailscaled.service
+        - "{{ nomad_service }}"
+      changed_when: false
+
+    - name: List failed units
+      ansible.builtin.command: systemctl --failed --no-legend --plain
+      register: failed_units
+      changed_when: false
+
+    - name: Count upgradable packages
+      ansible.builtin.shell: apt-get -s upgrade | awk '/^Inst / { c++ } END { print c+0 }'
+      register: upgradable
+      changed_when: false
+
+    - name: Check for a pending reboot
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_required
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          host: "{{ inventory_hostname }}"
+          os: "{{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+          kernel: "{{ ansible_facts['kernel'] }}"
+          upgradable: "{{ upgradable.stdout | int }}"
+          reboot: "{{ 'yes' if reboot_required.stat.exists else 'no' }}"
+          failed: "{{ failed_units.stdout_lines | map('split') | map('first') | list }}"

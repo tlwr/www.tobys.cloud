@@ -19,3 +19,5 @@ Aliases: `auth`, `toby`, `jvnl`, `utilityroom`, `vink`, `assets`, `ip`, `search`
 runs `just ci` for affected sites only; it does not deploy.
 
 Acceptance tests (Ruby / Nomad) stay in the `Makefile`.
+
+Linux hosts on the tailnet are in `ansible/` (`just ansible-check`, `just ansible-update`).
