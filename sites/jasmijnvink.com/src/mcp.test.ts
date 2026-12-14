@@ -222,6 +222,25 @@ async function rpc(
   );
 }
 
+type UploadTarget = {
+  fileId: string;
+  url: string;
+  method: string;
+  credentials: string;
+  expiresAt: string;
+  headers: Record<string, string>;
+};
+
+function uploadTarget(body: {
+  result: { _meta?: { "io.modelcontextprotocol/files"?: { uploads?: UploadTarget[] } } };
+}): UploadTarget {
+  const target = body.result._meta?.["io.modelcontextprotocol/files"]?.uploads?.[0];
+  if (!target) {
+    throw new Error("missing upload target");
+  }
+  return target;
+}
+
 function uploadArgs(
   bytes: Uint8Array,
   digest: string,
@@ -325,7 +344,6 @@ describe("mcp", () => {
       "create_tag",
       "delete_tag",
       "update_picture",
-      "upload_picture",
     ]);
 
     const updated = await rpc(
@@ -405,8 +423,18 @@ describe("mcp", () => {
         accept: ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"],
         maxSize: 10 * 1024 * 1024,
       },
+      properties: { data: { type: "string" } },
       required: ["id", "mimeType", "size", "digest"],
     });
+
+    const hidden = await rpc(
+      binding,
+      token,
+      { jsonrpc: "2.0", id: 4, method: "tools/list", params: { _meta: meta(null) } },
+      modernHeaders("tools/list"),
+    );
+    const hiddenBody = (await hidden.json()) as { result: { tools: { name: string }[] } };
+    expect(hiddenBody.result.tools.map((tool) => tool.name)).not.toContain("upload_picture");
 
     const handshake = await rpc(
       binding,
@@ -496,22 +524,19 @@ describe("mcp", () => {
     const firstBody = (await first.json()) as {
       result: {
         resultType: string;
-        content: unknown[];
         requestState: string;
-        uploads: {
-          fileId: string;
-          url: string;
-          method: string;
-          credentials: string;
-          expiresAt: string;
-          headers: Record<string, string>;
-        }[];
+        content?: unknown;
+        uploads?: unknown;
+        inputRequests?: unknown;
+        _meta: { "io.modelcontextprotocol/files": { uploads: UploadTarget[] } };
       };
     };
-    expect(firstBody.result.resultType).toBe("upload_required");
-    expect(firstBody.result.content).toEqual([]);
-    expect(firstBody.result.uploads).toHaveLength(1);
-    const upload = firstBody.result.uploads[0];
+    expect(firstBody.result.resultType).toBe("input_required");
+    expect(firstBody.result.content).toBeUndefined();
+    expect(firstBody.result.uploads).toBeUndefined();
+    expect(firstBody.result.inputRequests).toBeUndefined();
+    expect(firstBody.result._meta["io.modelcontextprotocol/files"].uploads).toHaveLength(1);
+    const upload = uploadTarget(firstBody);
     expect(upload?.fileId).toBe("file-1");
     expect(upload?.method).toBe("PUT");
     expect(upload?.credentials).toBe("omit");
@@ -632,10 +657,12 @@ describe("mcp", () => {
       },
       modernHeaders("tools/call", "upload_picture"),
     );
-    const openedBody = (await opened.json()) as { result: { requestState: string; uploads: { url: string }[] } };
+    const openedBody = (await opened.json()) as {
+      result: { requestState: string; _meta: { "io.modelcontextprotocol/files": { uploads: UploadTarget[] } } };
+    };
     const state = openedBody.result.requestState;
     const stagingKey = decodeURIComponent(
-      new URL(openedBody.result.uploads[0]?.url ?? "").pathname.slice("/jasmijnvink-com-images/".length),
+      new URL(uploadTarget(openedBody).url).pathname.slice("/jasmijnvink-com-images/".length),
     );
     const retry = (requestState: string, nextArgs: unknown, bearer = token) =>
       rpc(
@@ -703,9 +730,11 @@ describe("mcp", () => {
       },
       modernHeaders("tools/call", "upload_picture"),
     );
-    const openedBody = (await opened.json()) as { result: { requestState: string; uploads: { url: string }[] } };
+    const openedBody = (await opened.json()) as {
+      result: { requestState: string; _meta: { "io.modelcontextprotocol/files": { uploads: UploadTarget[] } } };
+    };
     const stagingKey = decodeURIComponent(
-      new URL(openedBody.result.uploads[0]?.url ?? "").pathname.slice("/jasmijnvink-com-images/".length),
+      new URL(uploadTarget(openedBody).url).pathname.slice("/jasmijnvink-com-images/".length),
     );
     await images.put(stagingKey, PNG);
     const call = () =>
@@ -808,25 +837,12 @@ describe("mcp", () => {
       arguments: uploadArgs(PNG, digest, {}, { source: { url: source } }),
       _meta: meta(),
     });
-    const sourcedBody = await sourced.json();
-    expect(sourcedBody).toMatchObject({
-      result: {
-        isError: true,
-        _meta: {
-          "io.modelcontextprotocol/files": {
-            sourceErrors: [{ fileId: "file-1", reason: "declined" }],
-          },
-        },
-      },
-    });
+    const sourcedBody = (await sourced.json()) as {
+      result: { resultType: string; _meta: { "io.modelcontextprotocol/files": { uploads: { url: string }[] } } };
+    };
+    expect(sourcedBody.result.resultType).toBe("input_required");
     expect(JSON.stringify(sourcedBody)).not.toContain(source);
-    expect(vi.mocked(fetch).mock.calls.map((callArgs) => String(callArgs[0]))).toEqual([
-      `${ISSUER}/oauth/jwks`,
-      `${ISSUER}/oauth/jwks`,
-      `${ISSUER}/oauth/jwks`,
-      `${ISSUER}/oauth/jwks`,
-      `${ISSUER}/oauth/jwks`,
-    ]);
+    expect(vi.mocked(fetch).mock.calls.map((callArgs) => String(callArgs[0]))).not.toContain(source);
 
     const empty = await call({
       name: "upload_picture",
@@ -849,6 +865,9 @@ describe("mcp", () => {
     });
     expect(((await tiff.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
 
+    const statesBefore = (await pictures.list()).keys.filter((key) =>
+      key.name.startsWith("mcp-upload:"),
+    ).length;
     const unknownTag = await call({
       name: "upload_picture",
       arguments: uploadArgs(PNG, digest, { tags: ["missing-tag"] }),
@@ -858,7 +877,10 @@ describe("mcp", () => {
       isError: true,
       content: [{ text: "Unknown tag: missing-tag." }],
     });
-    expect((await pictures.list()).keys.some((key) => key.name.startsWith("mcp-upload:"))).toBe(false);
+    const statesAfter = (await pictures.list()).keys.filter((key) =>
+      key.name.startsWith("mcp-upload:"),
+    ).length;
+    expect(statesAfter).toBe(statesBefore);
 
     const unconfigured = await rpc(
       env(new MemoryKV(), new MemoryKV(), new MemoryR2(), false),
@@ -949,9 +971,11 @@ describe("mcp", () => {
         },
         modernHeaders("tools/call", "upload_picture"),
       );
-      const body = (await opened.json()) as { result: { requestState: string; uploads: { url: string }[] } };
+      const body = (await opened.json()) as {
+        result: { requestState: string; _meta: { "io.modelcontextprotocol/files": { uploads: UploadTarget[] } } };
+      };
       const stagingKey = decodeURIComponent(
-        new URL(body.result.uploads[0]?.url ?? "").pathname.slice("/jasmijnvink-com-images/".length),
+        new URL(uploadTarget(body).url).pathname.slice("/jasmijnvink-com-images/".length),
       );
       expect(stagingKey.startsWith("staging/")).toBe(true);
       expect(stagingKey).not.toContain("pictures");

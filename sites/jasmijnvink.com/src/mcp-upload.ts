@@ -95,6 +95,7 @@ const UPLOAD_TOOL = {
             },
             required: ["algorithm", "value"],
           },
+          data: { type: "string" },
         },
         required: ["id", "mimeType", "size", "digest"],
       },
@@ -126,7 +127,6 @@ type FileFields = {
   size: number;
   digest: string;
   data: unknown;
-  source: unknown;
 };
 
 type Failure = { failure: Record<string, unknown> };
@@ -141,18 +141,6 @@ function textResult(text: string, isError = false): Record<string, unknown> {
 
 function fail(text: string): Failure {
   return { failure: textResult(text, true) };
-}
-
-function sourceDeclined(fileId: string, text: string): Failure {
-  const result = textResult(text, true);
-  if (fileId) {
-    result._meta = {
-      [FILES_EXTENSION]: {
-        sourceErrors: [{ fileId, reason: "declined" }],
-      },
-    };
-  }
-  return { failure: result };
 }
 
 function invalidParams(message = "Invalid requestState."): never {
@@ -291,7 +279,6 @@ function readFile(args: Record<string, unknown>): FileFields | Failure {
     size: typeof record.size === "number" ? record.size : Number.NaN,
     digest: digestValue(record.digest),
     data: record.data,
-    source: record.source,
   };
 }
 
@@ -465,7 +452,7 @@ async function consume(images: R2Bucket, state: string): Promise<"consumed" | "u
 }
 
 function fileNeedsUpload(file: FileFields): boolean {
-  return file.size > 0 && file.data === undefined && file.source === undefined;
+  return file.size > 0 && file.data === undefined;
 }
 
 export async function uploadPicture(
@@ -484,16 +471,10 @@ export async function uploadPicture(
   }
   const file = fileOrError;
 
-  if (file.data !== undefined && file.source !== undefined) {
-    return sourceDeclined(file.id, "A picture file cannot include both inline data and a source.").failure;
+  if (file.data === null) {
+    return textResult("The picture file data could not be read.", true);
   }
-  if (file.source !== undefined) {
-    return sourceDeclined(
-      file.id,
-      "This server does not fetch files from a source. Send the picture with the upload flow instead.",
-    ).failure;
-  }
-  if (file.data !== undefined) {
+  if (file.data !== undefined && !(file.data === "" && file.size === 0)) {
     return textResult(
       "This server does not accept inline file data. Declare upload and omit data so the picture can be sent out of band.",
       true,
@@ -578,22 +559,25 @@ async function beginUpload(
   });
 
   return {
-    resultType: "upload_required",
-    content: [],
-    uploads: [
-      {
-        fileId: file.id,
-        url: target,
-        method: "PUT",
-        headers: {
-          "Content-Type": file.mimeType,
-          "If-None-Match": "*",
-        },
-        credentials: "omit",
-        expiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000).toISOString(),
-      },
-    ],
+    resultType: "input_required",
     requestState: stateId,
+    _meta: {
+      [FILES_EXTENSION]: {
+        uploads: [
+          {
+            fileId: file.id,
+            url: target,
+            method: "PUT",
+            headers: {
+              "Content-Type": file.mimeType,
+              "If-None-Match": "*",
+            },
+            credentials: "omit",
+            expiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000).toISOString(),
+          },
+        ],
+      },
+    },
   };
 }
 

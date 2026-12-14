@@ -268,27 +268,45 @@ function negotiate(
   return { modern: true };
 }
 
-function uploadDeclared(params: RpcParams | undefined, modern: boolean): boolean {
+function filesSettings(
+  params: RpcParams | undefined,
+  modern: boolean,
+): Record<string, unknown> | null {
   if (!modern) {
-    return false;
+    return null;
   }
   const capabilities = params?._meta?.[CLIENT_CAPABILITIES_META];
   if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) {
-    return false;
+    return null;
   }
   const extensions = (capabilities as Record<string, unknown>).extensions;
   if (!extensions || typeof extensions !== "object" || Array.isArray(extensions)) {
-    return false;
+    return null;
   }
   const settings = (extensions as Record<string, unknown>)[FILES_EXTENSION];
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
-    return false;
+    return null;
   }
   if ("revision" in settings) {
+    return null;
+  }
+  return settings as Record<string, unknown>;
+}
+
+function uploadDeclared(params: RpcParams | undefined, modern: boolean): boolean {
+  const settings = filesSettings(params, modern);
+  if (!settings) {
     return false;
   }
-  const upload = (settings as Record<string, unknown>).upload;
+  const upload = settings.upload;
   return upload !== null && typeof upload === "object" && !Array.isArray(upload);
+}
+
+function toolsFor(params: RpcParams | undefined, modern: boolean) {
+  if (filesSettings(params, modern)) {
+    return TOOLS;
+  }
+  return TOOLS.filter((tool) => tool.name !== "upload_picture");
 }
 
 const SERVER_VERSION = "1.3";
@@ -584,12 +602,13 @@ export async function handleMcp(c: Context): Promise<Response> {
     });
   }
   if (message.method === "tools/list") {
+    const tools = toolsFor(params, modern);
     if (!modern) {
-      return rpcResult(id, { tools: TOOLS });
+      return rpcResult(id, { tools });
     }
     return rpcResult(id, {
       resultType: "complete",
-      tools: TOOLS,
+      tools,
       ttlMs: 0,
       cacheScope: "private",
     });
