@@ -18,9 +18,10 @@ Auth is centralised at [auth.tobys.cloud](https://auth.tobys.cloud). Permission:
 ## MCP file uploads
 
 `upload_picture` speaks the experimental `io.modelcontextprotocol/files`
-extension (protocol revision `2026-07-28`). The Worker signs a one-object
-PUT URL for `staging/<random>` on `jasmijnvink-com-images`. That needs S3
-API credentials, which the R2 binding cannot mint:
+extension (protocol revision `2026-07-28`). The first call returns
+`input_required`, with the upload target under `_meta`, and the Worker signs
+a one-object PUT URL for `staging/<random>` on `jasmijnvink-com-images`. That
+needs S3 API credentials, which the R2 binding cannot mint:
 
 ```bash
 npx wrangler secret put R2_ACCOUNT_ID
