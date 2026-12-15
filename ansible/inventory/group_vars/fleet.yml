@@ -1,0 +1,6 @@
+---
+required_packages:
+  - rex
+required_services:
+  - ssh.service
+  - tailscaled.service

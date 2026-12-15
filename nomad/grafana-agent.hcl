@@ -247,6 +247,7 @@ job "grafana-agent" {
           discovery.dns "node_exporter" {
             names = [
               "kleipower.finch-barb.ts.net",
+              "pipower.finch-barb.ts.net",
               "thinkcentre.finch-barb.ts.net",
               "se-01.finch-barb.ts.net",
             ]

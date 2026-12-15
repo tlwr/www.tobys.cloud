@@ -1,5 +1,6 @@
 ---
-# Read-only. Fails when / is over 90% full, or ssh, tailscaled, or Nomad is down.
+# Read-only. Fails when / is over 90% full, a required service is down,
+# a required package is missing, or rex is not the Superlogical build.
 - name: Check the fleet
   hosts: fleet
   become: false
@@ -20,11 +21,27 @@
 
     - name: Required services are active
       ansible.builtin.command: systemctl is-active {{ item }}
-      loop:
-        - ssh.service
-        - tailscaled.service
-        - "{{ nomad_service }}"
+      loop: "{{ required_services + [nomad_service] }}"
       changed_when: false
+
+    - name: Gather installed packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Required packages are installed
+      ansible.builtin.assert:
+        that: item in ansible_facts.packages
+        fail_msg: "{{ inventory_hostname }} is missing {{ item }}"
+      loop: "{{ required_packages }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Rex is the Superlogical package
+      ansible.builtin.command: rex version
+      register: rex_version
+      changed_when: false
+      failed_when: rex_version.rc != 0 or 'api:' not in rex_version.stdout
+      when: "'rex' in required_packages"
 
     - name: List failed units
       ansible.builtin.command: systemctl --failed --no-legend --plain

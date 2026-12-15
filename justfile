@@ -76,9 +76,9 @@ fonts-push:
 ansible-check:
     cd ansible && ansible-playbook playbooks/check.yml
 
-# Apt upgrade on the Tailscale fleet. Does not reboot.
-ansible-update:
-    cd ansible && ansible-playbook playbooks/update.yml
+# Keys, required packages, and a safe apt upgrade. Does not reboot.
+ansible-ensure:
+    cd ansible && ansible-playbook playbooks/ensure.yml
 
 [private]
 _each action *sites:
