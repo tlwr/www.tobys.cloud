@@ -24,6 +24,19 @@ export default defineConfig({
 			enabled: true,
 			crossVersionCache: true,
 		},
+		// Default is the uncached www→apex gateway. Site caches HTML and images.
+		// Workers Cache keys by path, not host, so the redirect must not share
+		// the apex entrypoint.
+		exports: {
+			default: {
+				type: "worker",
+				cache: { enabled: false },
+			},
+			Site: {
+				type: "worker",
+				cache: { enabled: true },
+			},
+		},
 		assets: {
 			runWorkerFirst: true,
 		},

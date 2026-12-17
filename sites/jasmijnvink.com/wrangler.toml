@@ -2,8 +2,11 @@ name = "jasmijnvink-com"
 main = "src/index.ts"
 compatibility_date = "2025-04-02"
 
-# Cache the default entrypoint (HTML + images). A named Public gateway +
-# [assets] does not engage Workers Cache.
+# HTML and images are cached on the Site entrypoint. The default export is an
+# uncached gateway: Workers Cache keys by path, not host, and runs before the
+# handler, so a www→apex 301 stored on the default entrypoint is served for
+# the apex and loops. A named Public gateway plus [assets] does not engage
+# Workers Cache.
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
 [observability]
@@ -20,6 +23,19 @@ destinations = ["logs-ingest"]
 [cache]
 enabled = true
 cross_version_cache = true
+
+# `default` is the public gateway (www redirect). `Site` is the cached app.
+[exports.default]
+type = "worker"
+
+  [exports.default.cache]
+  enabled = false
+
+[exports.Site]
+type = "worker"
+
+  [exports.Site.cache]
+  enabled = true
 
 [assets]
 directory = "./public"

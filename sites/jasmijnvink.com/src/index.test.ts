@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { app } from "./index";
+import worker, { app } from "./index";
 import type { Env } from "./env";
 import type { Picture } from "./pictures";
 import { issuePayload, signAuthToken } from "@tobys/auth-client";
@@ -131,6 +131,17 @@ async function loginCookie(
   return `auth_session=${jwt}`;
 }
 
+function gatewayCtx(site?: {
+  fetch(request: Request): Promise<Response>;
+}): ExecutionContext {
+  return {
+    waitUntil() {},
+    passThroughOnException() {},
+    exports: site ? { Site: site } : {},
+    props: {},
+  } as unknown as ExecutionContext;
+}
+
 describe("jasmijnvink.com", () => {
   let users: MemoryKV;
   let pictures: MemoryKV;
@@ -162,6 +173,87 @@ describe("jasmijnvink.com", () => {
     await images.put("pictures/3", svg, {
       httpMetadata: { contentType: "image/svg+xml" },
     });
+  });
+
+  it("redirects www to the apex without a public cache entry", async () => {
+    for (const method of ["GET", "HEAD"] as const) {
+      const res = await app.request(
+        "https://www.jasmijnvink.com/pictures/1?x=1",
+        { method },
+        env(users, pictures, tags, images),
+      );
+      expect(res.status, method).toBe(301);
+      expect(res.headers.get("location"), method).toBe(
+        "https://jasmijnvink.com/pictures/1?x=1",
+      );
+      expect(res.headers.get("cache-control"), method).toBe("private, no-store");
+      expect(res.headers.get("cache-tag"), method).toBeNull();
+    }
+  });
+
+  it("runs the www redirect before the cached entrypoint", async () => {
+    let forwarded = false;
+    const res = await worker.fetch(
+      new Request("https://www.jasmijnvink.com/tags/portret"),
+      env(users, pictures, tags, images),
+      gatewayCtx({
+        fetch: async () => {
+          forwarded = true;
+          return new Response("cached-apex", {
+            status: 200,
+            headers: {
+              "cache-control":
+                "public, max-age=3600, stale-while-revalidate=86400",
+            },
+          });
+        },
+      }),
+    );
+    expect(forwarded).toBe(false);
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toBe(
+      "https://jasmijnvink.com/tags/portret",
+    );
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("forwards apex requests to the cached entrypoint", async () => {
+    const res = await worker.fetch(
+      new Request("https://jasmijnvink.com/"),
+      env(users, pictures, tags, images),
+      gatewayCtx({
+        fetch: async () =>
+          new Response("from-site", {
+            status: 200,
+            headers: { "cache-control": "public, max-age=3600" },
+          }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("from-site");
+  });
+
+  it("still serves the apex when the cached entrypoint is unwired", async () => {
+    const res = await worker.fetch(
+      new Request("https://jasmijnvink.com/"),
+      env(users, pictures, tags, images),
+      gatewayCtx(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("public");
+    expect(await res.text()).toContain("Jasmijn Vink");
+  });
+
+  it("does not publicly cache in-app redirects", async () => {
+    const res = await app.request(
+      "/beheer/chatgpt",
+      {},
+      env(users, pictures, tags, images),
+    );
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toContain("/beheer/mcp");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("cache-tag")).toBeNull();
   });
 
   it("serves a webfont from the shared font bucket", async () => {

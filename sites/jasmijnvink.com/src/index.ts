@@ -1,5 +1,6 @@
 import { originAllowed } from "@tobys/auth-client";
 import { isStaticAssetPath } from "../../../packages/static-asset-path/index";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { Hono, type Context } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
@@ -63,12 +64,33 @@ export type { Env };
 
 const app = new Hono<{ Bindings: Env; Variables: { cspNonce: string } }>();
 
+const WWW_HOST = "www.jasmijnvink.com";
+
+/**
+ * www → apex. Workers Cache keys by path, not hostname, and is consulted
+ * before the handler runs. A public 301 stored for `/` is served on the apex
+ * as a redirect to itself. This response is uncacheable so the cached Site
+ * entrypoint cannot store it either.
+ */
+function redirectWwwToApex(url: URL): Response | null {
+  if (url.hostname !== WWW_HOST) {
+    return null;
+  }
+  const target = new URL(url.href);
+  target.hostname = "jasmijnvink.com";
+  return new Response(null, {
+    status: 301,
+    headers: {
+      Location: target.href,
+      "Cache-Control": PRIVATE_NO_STORE,
+    },
+  });
+}
+
 app.use("*", async (c, next) => {
-  const url = new URL(c.req.url);
-  if (url.hostname === "www.jasmijnvink.com") {
-    url.hostname = "jasmijnvink.com";
-    setPublicCache(c, ["canonical"]);
-    return c.redirect(url.toString(), 301);
+  const redirect = redirectWwwToApex(new URL(c.req.url));
+  if (redirect) {
+    return redirect;
   }
   await next();
 });
@@ -578,12 +600,41 @@ app.onError(async (err, c) => {
 
 export { app };
 
+type SiteBinding = {
+  fetch(request: Request): Promise<Response>;
+};
+
+function siteEntrypoint(ctx: ExecutionContext): SiteBinding | null {
+  const site = (ctx.exports as { Site?: SiteBinding } | undefined)?.Site;
+  if (!site || typeof site.fetch !== "function") {
+    return null;
+  }
+  return site;
+}
+
+/** Cached HTML and images. The public gateway calls this after the host check. */
+export class Site extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    return app.fetch(request, this.env, this.ctx);
+  }
+}
+
 export default {
   async fetch(
     request: Request,
     env: Env,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    // Cache is disabled on this entrypoint. The www redirect has to run on
+    // every request; a hit would skip it and could replay a 301 onto the apex.
+    const redirect = redirectWwwToApex(new URL(request.url));
+    if (redirect) {
+      return redirect;
+    }
+    const site = siteEntrypoint(ctx);
+    if (site) {
+      return site.fetch(request);
+    }
     return app.fetch(request, env, ctx);
   },
 };

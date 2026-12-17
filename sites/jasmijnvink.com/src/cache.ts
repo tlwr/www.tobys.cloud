@@ -41,18 +41,36 @@ export function pictureCacheTags(id: string, pictureTags: string[] = []): string
   ]);
 }
 
-/** Private/admin/session responses must not be stored when default-entrypoint cache is on. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function isRedirectStatus(status: number): boolean {
+  return REDIRECT_STATUSES.has(status);
+}
+
+/**
+ * Private responses must not be stored when entrypoint cache is on.
+ * Redirects are included: Workers Cache keys by path, not host, so a stored
+ * 301 is replayed for every hostname and can redirect the apex to itself.
+ */
 export async function defaultPrivateCache(c: Context, next: () => Promise<void>) {
   await next();
+  const redirect = isRedirectStatus(c.res.status);
+  if (redirect && c.res.headers.get("Cache-Control") === PRIVATE_NO_STORE) {
+    return;
+  }
   if (
-    c.res.headers.has("Cache-Control") ||
-    c.res.status === 204 ||
-    c.res.status === 304
+    !redirect &&
+    (c.res.headers.has("Cache-Control") ||
+      c.res.status === 204 ||
+      c.res.status === 304)
   ) {
     return;
   }
   const headers = new Headers(c.res.headers);
   headers.set("Cache-Control", PRIVATE_NO_STORE);
+  if (redirect) {
+    headers.delete("Cache-Tag");
+  }
   c.res = new Response(c.res.body, {
     status: c.res.status,
     statusText: c.res.statusText,
