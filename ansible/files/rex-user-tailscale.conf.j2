@@ -1,0 +1,4 @@
+[Service]
+ExecStart=
+ExecStart=/usr/bin/rex server run --log-format text --tailscale --tailscale-hostname {{ rex_hostname }}{% for tag in rex_tags %} --tailscale-advertise-tag {{ tag }}{% endfor %}{% if rex_allow_tailnet_members | bool %} --tailscale-allow-tailnet-members{% endif %}
+

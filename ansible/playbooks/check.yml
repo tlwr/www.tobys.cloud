@@ -1,6 +1,7 @@
 ---
 # Read-only. Fails when / is over 90% full, a required service is down,
-# a required package is missing, or rex is not the Superlogical build.
+# a required package is missing, rex is not the Superlogical build,
+# or the login user's Rex Tailscale identity does not match inventory.
 - name: Check the fleet
   hosts: fleet
   become: false
@@ -58,6 +59,97 @@
         path: /var/run/reboot-required
       register: reboot_required
 
+    - name: Read this user's Rex server status
+      ansible.builtin.command:
+        argv:
+          - rex
+          - --autostart=false
+          - --timeout
+          - 20s
+          - server
+          - status
+          - --json
+      register: rex_status
+      changed_when: false
+      failed_when: false
+      no_log: true
+      become: false
+
+    - name: Read root's Rex server status when this user has none
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - rex
+          - --autostart=false
+          - --timeout
+          - 20s
+          - server
+          - status
+          - --json
+      register: rex_status_other
+      changed_when: false
+      failed_when: false
+      no_log: true
+      become: false
+      when: rex_status.rc != 0
+
+    - name: Default the Rex Tailscale view
+      ansible.builtin.set_fact:
+        rex_view_user: "{{ ansible_user }}"
+        rex_ts: {}
+
+    - name: Parse this user's Rex status
+      ansible.builtin.set_fact:
+        rex_view_user: "{{ ansible_user }}"
+        rex_ts: >-
+          {{
+            (
+              (rex_status.stdout | from_json).tailscale | default({}, true)
+              | dict2items
+              | rejectattr('key', 'search', '(?i)auth|key|token|secret')
+              | list
+              | items2dict
+            )
+          }}
+      when:
+        - rex_status.rc == 0
+        - (rex_status.stdout | default('') | trim).startswith('{')
+
+    - name: Parse the other Rex server
+      ansible.builtin.set_fact:
+        rex_view_user: "not {{ ansible_user }}"
+        rex_ts: >-
+          {{
+            (
+              (rex_status_other.stdout | from_json).tailscale | default({}, true)
+              | dict2items
+              | rejectattr('key', 'search', '(?i)auth|key|token|secret')
+              | list
+              | items2dict
+            )
+          }}
+      when:
+        - rex_status.rc != 0
+        - (rex_status_other.rc | default(1)) == 0
+        - (rex_status_other.stdout | default('') | trim).startswith('{')
+
+    - name: Check Rex linger and the user unit
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: rex_files
+      loop:
+        - "/var/lib/systemd/linger/{{ ansible_user }}"
+        - "{{ ansible_facts['user_dir'] }}/.config/systemd/user/default.target.wants/rex.service"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Read the Rex Tailscale drop-in
+      ansible.builtin.slurp:
+        src: "{{ ansible_facts['user_dir'] }}/.config/systemd/user/rex.service.d/tailscale.conf"
+      register: rex_dropin
+      failed_when: false
+
     - name: Summary
       ansible.builtin.debug:
         msg:
@@ -67,3 +159,37 @@
           upgradable: "{{ upgradable.stdout | int }}"
           reboot: "{{ 'yes' if reboot_required.stat.exists else 'no' }}"
           failed: "{{ failed_units.stdout_lines | map('split') | map('first') | list }}"
+          rex:
+            user: "{{ rex_view_user }}"
+            state: "{{ rex_ts.state | default('down') }}"
+            dns: "{{ rex_ts.dns_name | default('') }}"
+            tags: "{{ rex_ts.tags | default([]) }}"
+            allow: "{{ rex_ts.allow_tailnet_members | default(false) }}"
+            https: "{{ (rex_ts.https | default({})).state | default('') }}"
+            linger: "{{ 'yes' if rex_files.results[0].stat.exists else 'no' }}"
+            unit: "{{ 'enabled' if (rex_files.results[1].stat.islnk | default(false)) else 'disabled' }}"
+
+    - name: Rex Tailscale matches inventory
+      ansible.builtin.assert:
+        that:
+          - rex_status.rc == 0
+          - (rex_ts.state | default('')) == 'running'
+          - (rex_ts.dns_name | default('')).startswith(rex_hostname ~ '.')
+          - (rex_ts.tags | default([]) | sort) == (rex_tags | sort)
+          - (rex_ts.allow_tailnet_members | default(false) | bool) == (rex_allow_tailnet_members | bool)
+        fail_msg: >-
+          {{ inventory_hostname }} Rex for {{ ansible_user }} does not match
+          {{ rex_hostname }} ({{ rex_tags | join(', ') }},
+          allow {{ rex_allow_tailnet_members }}).
+
+    - name: Rex user unit will come back after reboot
+      ansible.builtin.assert:
+        that:
+          - rex_files.results[0].stat.exists
+          - rex_files.results[1].stat.islnk | default(false)
+          - (rex_files.results[1].stat.lnk_target | default('')) == '/usr/lib/systemd/user/rex.service' or (rex_files.results[1].stat.lnk_source | default('')) == '/usr/lib/systemd/user/rex.service'
+          - rex_dropin.content is defined
+          - (rex_dropin.content | b64decode | trim) == (lookup('template', playbook_dir ~ '/../files/rex-user-tailscale.conf.j2') | trim)
+        fail_msg: >-
+          {{ inventory_hostname }} is missing linger, the Rex user unit,
+          or the Tailscale drop-in for {{ rex_hostname }}.

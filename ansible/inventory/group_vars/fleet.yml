@@ -1,6 +1,13 @@
 ---
+fleet_apt_keys:
+  - src: rex-archive-keyring.gpg
+    dest: /etc/apt/keyrings/rex-archive-keyring.gpg
 required_packages:
   - rex
 required_services:
   - ssh.service
   - tailscaled.service
+# Login user's Rex device. The shared system user rex is a different server.
+rex_tags:
+  - tag:rex
+rex_allow_tailnet_members: true

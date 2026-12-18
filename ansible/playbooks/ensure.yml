@@ -1,6 +1,9 @@
 ---
 # Keys, required packages, and a safe apt upgrade.
-# Does not dist-upgrade, reboot, or start rex.
+# Does not dist-upgrade or reboot.
+# Rex tasks install the login user's Tailscale flags and start that
+# server only when it is not already running. They do not enable the
+# shared system rex.service, and they do not restart a matching server.
 - name: Ensure the fleet
   hosts: fleet
   become: true
@@ -11,10 +14,9 @@
         src: "{{ playbook_dir }}/../keys/{{ item.src }}"
         dest: "{{ item.dest }}"
         mode: "0644"
-      loop: "{{ apt_keys | default([]) }}"
+      loop: "{{ (fleet_apt_keys | default([])) + (apt_keys | default([])) }}"
       loop_control:
         label: "{{ item.dest }}"
-      when: apt_keys | default([]) | length > 0
 
     - name: Install Rex apt files
       ansible.builtin.copy:
@@ -22,8 +24,6 @@
         dest: "{{ item.dest }}"
         mode: "0644"
       loop:
-        - src: keys/rex-archive-keyring.gpg
-          dest: /etc/apt/keyrings/rex-archive-keyring.gpg
         - src: files/rex.sources
           dest: /etc/apt/sources.list.d/rex.sources
         - src: files/rex.pref
@@ -53,3 +53,318 @@
           {{ inventory_hostname }} has /var/run/reboot-required.
           This playbook does not reboot.
       when: reboot_required.stat.exists
+
+    - name: Look up the Rex login account
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ ansible_user }}"
+      tags: [rex]
+
+    - name: Record the Rex login account
+      ansible.builtin.set_fact:
+        rex_home: "{{ ansible_facts.getent_passwd[ansible_user][4] }}"
+        rex_uid: "{{ ansible_facts.getent_passwd[ansible_user][1] }}"
+      tags: [rex]
+
+    - name: Read this user's Rex server status
+      ansible.builtin.command:
+        argv:
+          - rex
+          - --autostart=false
+          - --timeout
+          - 20s
+          - server
+          - status
+          - --json
+      become_user: "{{ ansible_user }}"
+      register: rex_status
+      changed_when: false
+      failed_when: false
+      no_log: true
+      check_mode: false
+      tags: [rex]
+
+    - name: Keep the safe Rex Tailscale fields
+      ansible.builtin.set_fact:
+        rex_ts: >-
+          {{
+            (
+              (rex_status.stdout | from_json).tailscale | default({}, true)
+              | dict2items
+              | rejectattr('key', 'search', '(?i)auth|key|token|secret')
+              | list
+              | items2dict
+            )
+          }}
+      when:
+        - rex_status.rc == 0
+        - (rex_status.stdout | default('') | trim).startswith('{')
+      tags: [rex]
+
+    - name: Enable linger for the Rex login account
+      ansible.builtin.command: loginctl enable-linger {{ ansible_user }}
+      args:
+        creates: "/var/lib/systemd/linger/{{ ansible_user }}"
+      tags: [rex]
+
+    - name: Wait until a running user manager has finished starting
+      ansible.builtin.shell: |
+        set -euo pipefail
+        uid="{{ rex_uid }}"
+        user="{{ ansible_user }}"
+        state=""
+        for _ in $(seq 1 20); do
+          state="$(systemctl show -p ActiveState --value "user@${uid}.service")"
+          case "$state" in
+            activating) sleep 1 ;;
+            *) break ;;
+          esac
+        done
+        if [ "$state" != "active" ]; then
+          echo "inactive"
+          exit 0
+        fi
+        run=""
+        for _ in $(seq 1 20); do
+          run="$(sudo -n -u "$user" env XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" systemctl --user is-system-running || true)"
+          case "$run" in
+            starting) sleep 1 ;;
+            *) break ;;
+          esac
+        done
+        if [ "$run" = "starting" ]; then
+          echo "still-starting" >&2
+          exit 1
+        fi
+        echo "settled"
+      args:
+        executable: /bin/bash
+      changed_when: false
+      tags: [rex]
+
+    - name: Rex user unit is installed
+      ansible.builtin.stat:
+        path: /usr/lib/systemd/user/rex.service
+      register: rex_packaged_unit
+      tags: [rex]
+
+    - name: Packaged Rex user unit exists
+      ansible.builtin.assert:
+        that: rex_packaged_unit.stat.exists
+        fail_msg: /usr/lib/systemd/user/rex.service is not installed.
+      tags: [rex]
+
+    - name: Create the Rex user unit directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+      loop:
+        - "{{ rex_home }}/.config/systemd/user/rex.service.d"
+        - "{{ rex_home }}/.config/systemd/user/default.target.wants"
+      loop_control:
+        label: "{{ item }}"
+      tags: [rex]
+
+    - name: Install the Rex Tailscale user-unit drop-in
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../files/rex-user-tailscale.conf.j2"
+        dest: "{{ rex_home }}/.config/systemd/user/rex.service.d/tailscale.conf"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0644"
+      tags: [rex]
+
+    - name: Enable the Rex user unit
+      ansible.builtin.file:
+        src: /usr/lib/systemd/user/rex.service
+        dest: "{{ rex_home }}/.config/systemd/user/default.target.wants/rex.service"
+        state: link
+        force: true
+      tags: [rex]
+
+    - name: Allow tailnet members on the running server
+      ansible.builtin.command:
+        argv: "{{ ['rex', '--timeout', '20s', 'server', 'tailscale', 'on'] + (['--allow-tailnet-members'] if (rex_allow_tailnet_members | bool) else []) }}"
+      become_user: "{{ ansible_user }}"
+      when:
+        - rex_status.rc == 0 and rex_ts is defined and (rex_ts.state | default('')) == 'running' and (rex_ts.allow_tailnet_members | bool) != (rex_allow_tailnet_members | bool)
+      no_log: true
+      tags: [rex]
+
+    - name: Rename the running Rex Tailscale device
+      ansible.builtin.command:
+        argv:
+          - rex
+          - --timeout
+          - 20s
+          - server
+          - tailscale
+          - rename
+          - "{{ rex_hostname }}"
+      become_user: "{{ ansible_user }}"
+      when:
+        - rex_status.rc == 0 and rex_ts is defined and (rex_ts.state | default('')) == 'running' and (rex_ts.dns_name | default('')) | length > 0 and (rex_ts.dns_name.split('.') | first) != rex_hostname
+      tags: [rex]
+
+    - name: Note when live tags differ from inventory
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} Rex tags are {{ rex_ts.tags | default([]) }}.
+          Inventory wants {{ rex_tags }}. A running server is left as it is.
+      when:
+        - rex_status.rc == 0 and rex_ts is defined and (rex_ts.state | default('')) == 'running' and ((rex_ts.tags | default([])) | sort) != (rex_tags | sort)
+      tags: [rex]
+
+    - name: See whether the login user already has a Rex process
+      ansible.builtin.shell: |
+        set -euo pipefail
+        me="{{ ansible_user }}"
+        found=0
+        while read -r user args; do
+          [ "$user" = "$me" ] || continue
+          case "$args" in
+            rex\ server\ run*|/usr/bin/rex\ server\ run*) found=1 ;;
+          esac
+        done < <(ps -ww -eo user=,args=)
+        if [ "$found" = 1 ]; then echo running; else echo absent; fi
+      args:
+        executable: /bin/bash
+      register: rex_proc
+      changed_when: false
+      when: rex_status.rc != 0
+      tags: [rex]
+
+    - name: Leave a running login-user server alone when status did not answer
+      ansible.builtin.fail:
+        msg: >-
+          {{ ansible_user }} on {{ inventory_hostname }} already has a Rex
+          process, and status did not answer. Not starting another one.
+      when:
+        - rex_status.rc != 0
+        - "'running' in (rex_proc.stdout | default(''))"
+      tags: [rex]
+
+    - name: Stop Rex servers running as the wrong user
+      ansible.builtin.shell: |
+        set -euo pipefail
+        me="{{ ansible_user }}"
+        while read -r user args; do
+          [ -n "${user}" ] || continue
+          case "$args" in
+            rex\ server\ run*|/usr/bin/rex\ server\ run*) ;;
+            *) continue ;;
+          esac
+          case "$user" in
+            "$me"|rex) continue ;;
+          esac
+          sudo -n -u "$user" rex --autostart=false --timeout 20s server tailscale logout >/dev/null 2>&1 || true
+          sudo -n -u "$user" rex --autostart=false --timeout 20s server stop >/dev/null 2>&1 || true
+          echo "stopped ${user}"
+        done < <(ps -ww -eo user=,args=)
+        sleep 1
+        while read -r user args; do
+          [ -n "${user}" ] || continue
+          case "$args" in
+            rex\ server\ run*|/usr/bin/rex\ server\ run*) ;;
+            *) continue ;;
+          esac
+          case "$user" in
+            "$me"|rex) continue ;;
+          esac
+          echo "still-running ${user}" >&2
+          exit 1
+        done < <(ps -ww -eo user=,args=)
+      args:
+        executable: /bin/bash
+      register: rex_stopped
+      changed_when: "'stopped' in rex_stopped.stdout"
+      when:
+        - rex_status.rc != 0
+        - "'absent' in (rex_proc.stdout | default(''))"
+      tags: [rex]
+
+    - name: Start the login user's Rex server
+      ansible.builtin.shell: |
+        set -euo pipefail
+        uid="{{ rex_uid }}"
+        user="{{ ansible_user }}"
+        if [ ! -S "/run/user/${uid}/bus" ]; then
+          systemctl start "user@${uid}.service"
+        fi
+        for _ in $(seq 1 15); do
+          [ -S "/run/user/${uid}/bus" ] && break
+          sleep 1
+        done
+        if [ ! -S "/run/user/${uid}/bus" ]; then
+          echo "user manager did not start" >&2
+          exit 1
+        fi
+        sudo -n -u "$user" env XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" \
+          systemctl --user daemon-reload
+        sudo -n -u "$user" env XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" \
+          systemctl --user start rex.service
+      args:
+        executable: /bin/bash
+      when:
+        - rex_status.rc != 0
+        - "'absent' in (rex_proc.stdout | default(''))"
+      tags: [rex]
+
+    - name: Read Rex status after starting it
+      ansible.builtin.command:
+        argv:
+          - rex
+          - --autostart=false
+          - --timeout
+          - 20s
+          - server
+          - status
+          - --json
+      become_user: "{{ ansible_user }}"
+      register: rex_status_after
+      changed_when: false
+      failed_when: false
+      no_log: true
+      retries: 5
+      delay: 2
+      until: rex_status_after.rc == 0
+      when:
+        - rex_status.rc != 0
+        - "'absent' in (rex_proc.stdout | default(''))"
+      tags: [rex]
+
+    - name: Rex server answers for the login user
+      ansible.builtin.assert:
+        that: (rex_status_after.rc | default(1)) == 0
+        fail_msg: "{{ inventory_hostname }} Rex server did not answer as {{ ansible_user }}."
+      when:
+        - rex_status.rc != 0
+        - "'absent' in (rex_proc.stdout | default(''))"
+      tags: [rex]
+
+    - name: Tailscale sign-in is still required
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} Rex Tailscale is {{ ts.state | default('unknown') }}
+          as {{ rex_hostname }}.
+          {{ ('Sign in once: ' ~ ts.auth_url) if (ts.auth_url | default('')) else 'No auth_url field.' }}
+      vars:
+        ts: "{{ (rex_status_after.stdout | from_json).tailscale | default({}, true) }}"
+      when:
+        - rex_status.rc != 0 and (rex_status_after.rc | default(1)) == 0 and (rex_status_after.stdout | default('') | trim).startswith('{') and ((((rex_status_after.stdout | from_json).tailscale | default({}, true)).state | default('')) != 'running')
+      tags: [rex]
+
+    - name: Running server still needs a Tailscale sign-in
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} Rex Tailscale is {{ ts.state | default('unknown') }}
+          as {{ rex_hostname }}.
+          {{ ('Sign in once: ' ~ ts.auth_url) if (ts.auth_url | default('')) else 'No auth_url field.' }}
+      vars:
+        ts: "{{ (rex_status.stdout | from_json).tailscale | default({}, true) }}"
+      when:
+        - rex_status.rc == 0 and (rex_status.stdout | default('') | trim).startswith('{') and ((((rex_status.stdout | from_json).tailscale | default({}, true)).state | default('')) != 'running')
+      tags: [rex]
