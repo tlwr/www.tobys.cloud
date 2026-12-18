@@ -2,6 +2,7 @@
 # Read-only. Fails when / is over 90% full, a required service is down,
 # a required package is missing, rex is not the Superlogical build,
 # or the login user's Rex Tailscale identity does not match inventory.
+# On hosts with docker_daemon, /etc/docker/daemon.json must match that var.
 - name: Check the fleet
   hosts: fleet
   become: false
@@ -36,6 +37,19 @@
       loop: "{{ required_packages }}"
       loop_control:
         label: "{{ item }}"
+
+    - name: Read the Docker daemon config
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon_file
+      when: docker_daemon is defined
+
+    - name: Docker daemon config matches inventory
+      ansible.builtin.assert:
+        that:
+          - (docker_daemon_file.content | b64decode | from_json) == docker_daemon
+        fail_msg: "{{ inventory_hostname }} /etc/docker/daemon.json does not match inventory."
+      when: docker_daemon is defined
 
     - name: Rex is the Superlogical package
       ansible.builtin.command: rex version

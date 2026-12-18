@@ -1,6 +1,8 @@
 ---
 # Keys, required packages, and a safe apt upgrade.
 # Does not dist-upgrade or reboot.
+# Hosts with docker_daemon get /etc/docker/daemon.json. A change restarts
+# docker.service, which restarts that host's containers. It does not reboot.
 # Rex tasks install the login user's Tailscale flags and start that
 # server only when it is not already running. They do not enable the
 # shared system rex.service, and they do not restart a matching server.
@@ -9,6 +11,43 @@
   become: true
   gather_facts: false
   tasks:
+    - name: Install the Docker daemon config
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        mode: "0644"
+        content: "{{ docker_daemon | to_nice_json }}\n"
+      when: docker_daemon is defined
+      notify: Restart Docker
+      tags: [docker]
+
+    - name: Apply the Docker daemon config
+      ansible.builtin.meta: flush_handlers
+      tags: [docker]
+
+    - name: Wait until Docker is active
+      ansible.builtin.command: systemctl is-active docker.service
+      register: docker_active
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: docker_active.rc == 0 and (docker_active.stdout | trim) == 'active'
+      when: docker_daemon is defined
+      tags: [docker]
+
+    - name: Docker allows plain HTTP to zot
+      ansible.builtin.command: docker info
+      register: docker_info
+      changed_when: false
+      when: docker_daemon is defined
+      tags: [docker]
+
+    - name: zot is an insecure registry
+      ansible.builtin.assert:
+        that: "'zot.finch-barb.ts.net:80' in docker_info.stdout"
+        fail_msg: "{{ inventory_hostname }} Docker did not load the zot insecure registry."
+      when: docker_daemon is defined
+      tags: [docker]
+
     - name: Install apt repository keys
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../keys/{{ item.src }}"
@@ -368,3 +407,10 @@
       when:
         - rex_status.rc == 0 and (rex_status.stdout | default('') | trim).startswith('{') and ((((rex_status.stdout | from_json).tailscale | default({}, true)).state | default('')) != 'running')
       tags: [rex]
+
+  handlers:
+    - name: Restart Docker
+      ansible.builtin.systemd:
+        name: docker.service
+        state: restarted
+      tags: [docker]
