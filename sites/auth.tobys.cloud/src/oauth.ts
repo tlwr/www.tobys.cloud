@@ -285,7 +285,7 @@ function publicClientRedirect(uri: string): boolean {
   }
 }
 
-/** Public registration also accepts http on an admin-listed tailnet host. */
+/** Public registration also accepts http or https on an admin-listed tailnet host. */
 function registrationRedirect(uri: string, httpHosts: readonly string[]): boolean {
   if (publicClientRedirect(uri)) {
     return true;
@@ -293,7 +293,7 @@ function registrationRedirect(uri: string, httpHosts: readonly string[]): boolea
   try {
     const url = new URL(uri);
     return (
-      url.protocol === "http:" &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
       !url.username &&
       !url.password &&
       !url.hash &&
@@ -730,7 +730,7 @@ function appsHtml(
     <button type="submit">Create app</button>
   </form>
   <h3>HTTP tailnet hosts</h3>
-  <p class="muted">https redirects are accepted for any host. http is accepted for localhost and for a hostname in this list. A public client registering itself may also use http on a listed hostname. A name must be under finch-barb.ts.net. Removing a name leaves apps that already use it unchanged.</p>
+  <p class="muted">https redirects are accepted for any host. http is accepted for localhost and for a hostname in this list. A public client registering itself may also use http or https on a listed hostname. A name must be under finch-barb.ts.net. Removing a name leaves apps that already use it unchanged.</p>
   <table>
     <thead><tr><th>Hostname</th><th></th></tr></thead>
     <tbody>${

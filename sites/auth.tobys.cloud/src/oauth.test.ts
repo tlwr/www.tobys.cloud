@@ -1284,6 +1284,13 @@ describe("http tailnet hosts", () => {
     expect(again.status).toBe(200);
     expect(((await again.json()) as { client_id: string }).client_id).toBe(created.client_id);
 
+    const httpsCallback = `https://${EXECUTOR_HOST}/api/oauth/callback`;
+    const httpsRegistered = await register([httpsCallback]);
+    expect(httpsRegistered.status).toBe(201);
+    expect(((await httpsRegistered.json()) as { redirect_uris: string[] }).redirect_uris).toEqual([
+      httpsCallback,
+    ]);
+
     for (const uri of [
       "http://evil.example/callback",
       "http://localhost/callback",
@@ -1291,6 +1298,8 @@ describe("http tailnet hosts", () => {
       "https://evil.example/callback",
       `http://user:pass@${EXECUTOR_HOST}/api/oauth/callback`,
       `http://${EXECUTOR_HOST}/api/oauth/callback#frag`,
+      `https://user:pass@${EXECUTOR_HOST}/api/oauth/callback`,
+      `https://${EXECUTOR_HOST}/api/oauth/callback#frag`,
       "http://other.finch-barb.ts.net/api/oauth/callback",
     ]) {
       const rejected = await register([uri]);
