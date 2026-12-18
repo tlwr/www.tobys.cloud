@@ -30,6 +30,7 @@ job "homeassistant" {
 #!/bin/sh
 set -eu
 serve() {
+  tailscale serve --yes --service=svc:homeassistant --https=443 http://192.168.1.53:8123
   tailscale serve --yes --service=svc:homeassistant --tcp=80 tcp://192.168.1.53:8123
 }
 serve

@@ -27,6 +27,7 @@ job "kleidijk-routeros" {
 #!/bin/sh
 ip="{{ sockaddr "GetInterfaceIP \"tailscale0\"" }}"
 test -n "$ip" || exit 1
+/usr/bin/tailscale serve --yes --service=svc:routeros --https=443 "http://$ip:8080"
 /usr/bin/tailscale serve --yes --service=svc:routeros --tcp=80 "tcp://$ip:8080"
 exec /usr/bin/socat "TCP-LISTEN:8080,bind=$ip,fork,reuseaddr" TCP:192.168.88.1:80
 EOH

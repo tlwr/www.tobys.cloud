@@ -87,7 +87,7 @@ set -eu
 # Service serve. Leaves svc:homeassistant and svc:brother-printer alone.
 # Do not run `tailscale serve reset` from here.
 serve() {
-  tailscale serve --service=svc:zot --https=443 off || true
+  tailscale serve --yes --service=svc:zot --https=443 127.0.0.1:5000
   tailscale serve --yes --service=svc:zot --tcp=80 tcp://127.0.0.1:5000
 }
 serve

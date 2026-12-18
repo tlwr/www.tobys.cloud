@@ -5,18 +5,16 @@
 # One process may open the database. Stop the job before changing the image:
 #   nomad job stop -yes executor
 #   nomad job run nomad/executor.hcl
-# Listens on 127.0.0.1:4400. Tailscale Serve publishes svc:executor as
-# http://executor.finch-barb.ts.net/. Define that service with tcp:80 and
-# approve the host before opening it. Do not run `tailscale serve reset`.
+# Listens on 127.0.0.1:4400. Tailscale Serve terminates TLS for svc:executor
+# and proxies to that port, as https://executor.finch-barb.ts.net/.
+# The service definition advertises tcp:80 and tcp:443. Do not run `tailscale serve reset`.
 # SSO reads nomad/jobs/executor. Until client_id and client_secret are both
 # set, the task starts with SSO off. Filling them in restarts the task.
 #   nomad var put nomad/jobs/executor client_id=oc_executor client_secret=<secret>
 # Discovery is https://auth.tobys.cloud/.well-known/openid-configuration.
 # Allowed email domain is toby.codes. The redirect is
-# http://executor.finch-barb.ts.net/api/auth/callback/sso.
+# https://executor.finch-barb.ts.net/api/auth/callback/sso.
 # Provider account connect uses /api/oauth/callback on that same origin.
-# HTTP callbacks are allowed only for origins listed in
-# EXECUTOR_URL_ALLOW_HTTP_ORIGINS.
 # The image is zot. thinkcentre's Docker daemon allows plain HTTP for this name.
 #   docker pull ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.94
 #   docker tag ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.94 zot.finch-barb.ts.net:80/executor:2.0.0-beta.94
@@ -43,10 +41,9 @@ job "executor" {
       env {
         HOST                              = "127.0.0.1"
         PORT                              = "4400"
-        BETTER_AUTH_URL                   = "http://executor.finch-barb.ts.net"
+        BETTER_AUTH_URL                   = "https://executor.finch-barb.ts.net"
         EXECUTOR_APPS_ALLOW_PRIVATE_FETCH = "true"
         EXECUTOR_APPS_PLATFORM            = "true"
-        EXECUTOR_URL_ALLOW_HTTP_ORIGINS   = "[\"http://executor.finch-barb.ts.net\"]"
       }
 
       # Both keys must be set. A half-filled variable would fail startup,
@@ -97,16 +94,19 @@ job "executor" {
         data        = <<-EOH
 #!/bin/sh
 set -eu
-# Plain HTTP. Tailscale is the encryption. Leaves the other svc:* proxies alone.
+# Tailscale terminates TLS on 443 and forwards raw HTTP on 80.
+# The service definition requires both ports. Leaves other svc:* proxies alone.
 # Do not run `tailscale serve reset` from here.
 serve() {
-  tailscale serve --service=svc:executor --https=443 off || true
+  tailscale serve --yes --service=svc:executor --https=443 127.0.0.1:4400
   tailscale serve --yes --service=svc:executor --tcp=80 tcp://127.0.0.1:4400
 }
-serve
+while ! serve; do
+  sleep 15
+done
 while true; do
   sleep 3600
-  serve
+  serve || true
 done
 EOH
       }

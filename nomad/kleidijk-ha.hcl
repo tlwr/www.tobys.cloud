@@ -29,6 +29,7 @@ job "kleidijk-ha" {
 #!/bin/sh
 ip="{{ sockaddr "GetInterfaceIP \"tailscale0\"" }}"
 test -n "$ip" || exit 1
+/usr/bin/tailscale serve --yes --service=svc:kleidijk-ha --https=443 "http://$ip:8123"
 /usr/bin/tailscale serve --yes --service=svc:kleidijk-ha --tcp=80 "tcp://$ip:8123"
 exec /usr/bin/socat "TCP-LISTEN:8123,bind=$ip,fork,reuseaddr" TCP:192.168.2.49:8123
 EOH

@@ -85,7 +85,7 @@ job "go" {
               <tr><td><a href="http://brother-printer.finch-barb.ts.net/">Printer</a></td></tr>
               <tr><td><a href="http://zot.finch-barb.ts.net:80/">Registry</a></td></tr>
               <tr><td><a href="https://nomad-ui.finch-barb.ts.net/">Nomad</a></td></tr>
-              <tr><td><a href="http://executor.finch-barb.ts.net/">Executor</a></td></tr>
+              <tr><td><a href="https://executor.finch-barb.ts.net/">Executor</a></td></tr>
             </table>
 
             <h2>Kleidijk</h2>
@@ -139,7 +139,7 @@ job "go" {
           #!/bin/sh
           set -eu
           serve() {
-            tailscale serve --service=svc:go --https=443 off || true
+            tailscale serve --yes --service=svc:go --https=443 127.0.0.1:8091
             tailscale serve --yes --service=svc:go --tcp=80 tcp://127.0.0.1:8091
           }
           serve
