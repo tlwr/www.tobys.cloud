@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { app } from "./index";
 import type { Env } from "./env";
 import { verifyOidcJwt } from "./oauth";
+import { listUsers } from "./users";
 
 class MemoryKV {
   private store = new Map<string, string>();
@@ -534,6 +535,134 @@ describe("oidc", () => {
     expect(access?.scope).toBe("openid email erg");
   });
 
+  it("accepts an MCP authorize request that names only the resource scope", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const created = await app.request(
+      "/oauth/apps",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          name: "Executor erg",
+          client_id: "oc_erg",
+          redirect_uris: "https://grok.com/connectors-oauth-exchange-code/",
+          public: "1",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users),
+    );
+    expect(created.status).toBe(200);
+    const account = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    account.permissions = ["auth:admin", "erg:read"];
+    await users.put("toby@toby.codes", JSON.stringify(account));
+    const signedIn = await app.request(
+      "/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({ email: "toby@toby.codes", password: "s3cret" }),
+        headers: { Origin: "http://localhost" },
+      },
+      env(users),
+    );
+    const raw =
+      typeof signedIn.headers.getSetCookie === "function"
+        ? signedIn.headers.getSetCookie()
+        : [signedIn.headers.get("set-cookie") ?? ""];
+    const session = raw.map((part) => part.split(";")[0]).join("; ");
+    const challenge = await s256(VERIFIER);
+    const authorizeUrl = (scope: string, resource?: string) => {
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: "oc_erg",
+        redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+        scope,
+        state: "xyz",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      });
+      if (resource) {
+        params.set("resource", resource);
+      }
+      return `/oauth/authorize?${params}`;
+    };
+    const headers = { Cookie: session };
+
+    const allowed = await app.request(
+      authorizeUrl("erg", "https://erg.tobys.cloud/mcp"),
+      { headers },
+      env(users),
+    );
+    expect(allowed.status).toBe(200);
+    expect(await allowed.text()).toContain("Authorize Executor erg");
+
+    const noResource = await app.request(authorizeUrl("erg"), { headers }, env(users));
+    expect((await redirectTarget(noResource)).searchParams.get("error")).toBe("invalid_scope");
+
+    const otherScope = await app.request(
+      authorizeUrl("profile", "https://erg.tobys.cloud/mcp"),
+      { headers },
+      env(users),
+    );
+    expect((await redirectTarget(otherScope)).searchParams.get("error")).toBe("invalid_scope");
+
+    const wrongResource = await app.request(
+      authorizeUrl("erg", "https://jasmijnvink.com/mcp"),
+      { headers },
+      env(users),
+    );
+    expect((await redirectTarget(wrongResource)).searchParams.get("error")).toBe(
+      "invalid_scope",
+    );
+
+    const jvnlScope = await app.request(
+      authorizeUrl("jvnl", "https://jasmijnvink.com/mcp"),
+      { headers },
+      env(users),
+    );
+    expect((await redirectTarget(jvnlScope)).searchParams.get("error")).toBe("access_denied");
+
+    const consent = await app.request(
+      "/oauth/authorize",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          response_type: "code",
+          client_id: "oc_erg",
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          scope: "erg",
+          state: "xyz",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          resource: "https://erg.tobys.cloud/mcp",
+        }),
+        headers: { Origin: "http://localhost", Cookie: session },
+      },
+      env(users),
+    );
+    const code = (await redirectTarget(consent)).searchParams.get("code") ?? "";
+    const token = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: "oc_erg",
+          code_verifier: VERIFIER,
+          resource: "https://erg.tobys.cloud/mcp",
+        }),
+      },
+      env(users),
+    );
+    expect(token.status).toBe(200);
+    const body = (await token.json()) as { scope: string };
+    expect(body.scope).toBe("openid email erg");
+  });
+
   it("registers a PKCE-only client for an allowed assistant redirect", async () => {
     const users = new MemoryKV();
     const cookie = await adminCookie(users);
@@ -944,5 +1073,273 @@ describe("oidc", () => {
       env(users),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+const EXECUTOR_HOST = "executor.finch-barb.ts.net";
+const EXECUTOR_CALLBACK = `http://${EXECUTOR_HOST}/api/auth/callback/sso`;
+
+describe("http tailnet hosts", () => {
+  async function postHost(
+    users: MemoryKV,
+    cookie: string,
+    host: string,
+    audit = new MemoryD1(),
+    path = "/oauth/http-hosts",
+  ) {
+    return app.request(
+      path,
+      {
+        method: "POST",
+        body: new URLSearchParams({ host }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users, audit),
+    );
+  }
+
+  async function createApp(
+    users: MemoryKV,
+    cookie: string,
+    redirect: string,
+    audit = new MemoryD1(),
+    name = "Executor",
+  ) {
+    return app.request(
+      "/oauth/apps",
+      {
+        method: "POST",
+        body: new URLSearchParams({ name, redirect_uris: redirect }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users, audit),
+    );
+  }
+
+  it("lets an admin allow an exact tailnet hostname for http redirects", async () => {
+    const users = new MemoryKV();
+    const audit = new MemoryD1();
+    const cookie = await adminCookie(users);
+    const e = env(users, audit);
+
+    const before = await createApp(users, cookie, EXECUTOR_CALLBACK, audit);
+    expect(before.status).toBe(400);
+    expect(await before.text()).toContain("listed tailnet host");
+
+    const added = await postHost(users, cookie, "Executor.Finch-Barb.ts.net.", audit);
+    expect(added.status).toBe(302);
+    expect(added.headers.get("location")).toContain("/oauth/apps");
+    expect(await users.get("oauth:http-hosts")).toBe(
+      JSON.stringify({ hosts: [EXECUTOR_HOST] }),
+    );
+    expect(audit.events.filter((event) => event.type === "oauth.http_host.add")).toEqual([
+      expect.objectContaining({
+        email: "toby@toby.codes",
+        detail: EXECUTOR_HOST,
+      }),
+    ]);
+
+    const again = await postHost(users, cookie, EXECUTOR_HOST, audit);
+    expect(again.status).toBe(302);
+    expect(audit.events.filter((event) => event.type === "oauth.http_host.add")).toHaveLength(1);
+
+    const page = await app.request("/oauth/apps", { headers: { Cookie: cookie } }, e);
+    const html = await page.text();
+    expect(html).toContain(EXECUTOR_HOST);
+    expect(html).toContain("<h4>Add host</h4>");
+
+    const created = await createApp(users, cookie, EXECUTOR_CALLBACK, audit);
+    expect(created.status).toBe(200);
+    const createdHtml = await created.text();
+    const clientId = createdHtml.match(/Client ID<\/strong> <code>(oc_[^<]+)/)?.[1] ?? "";
+    expect(clientId).toMatch(/^oc_/);
+
+    const removed = await postHost(
+      users,
+      cookie,
+      EXECUTOR_HOST,
+      audit,
+      "/oauth/http-hosts/delete",
+    );
+    expect(removed.status).toBe(302);
+    expect(audit.events.some((event) => event.type === "oauth.http_host.remove" && event.detail === EXECUTOR_HOST)).toBe(true);
+    expect(JSON.parse((await users.get("oauth:http-hosts")) ?? "{}")).toEqual({ hosts: [] });
+
+    const codeChallenge = await s256(VERIFIER);
+    const authorize = await app.request(
+      `/oauth/authorize?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(EXECUTOR_CALLBACK)}&scope=openid&state=xyz&nonce=n1&code_challenge=${codeChallenge}&code_challenge_method=S256`,
+      { headers: { Cookie: cookie } },
+      e,
+    );
+    expect(authorize.status).toBe(200);
+    expect(await authorize.text()).toContain("Authorize Executor");
+
+    const blocked = await createApp(users, cookie, EXECUTOR_CALLBACK, audit, "Executor again");
+    expect(blocked.status).toBe(400);
+
+    const listed = await listUsers(users as unknown as KVNamespace);
+    expect(listed.map((user) => user.email)).toEqual(["toby@toby.codes"]);
+  });
+
+  it("rejects hostnames outside the tailnet suffix and still allows localhost and https", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    for (const host of [
+      "example.com",
+      "finch-barb.ts.net",
+      "notfinch-barb.ts.net",
+      "http://executor.finch-barb.ts.net",
+      "executor.finch-barb.ts.net:80",
+      "executor.finch-barb.ts.net/callback",
+    ]) {
+      const res = await postHost(users, cookie, host);
+      expect(res.status, host).toBe(400);
+      expect(await res.text()).toContain("finch-barb.ts.net");
+    }
+
+    const nested = await postHost(users, cookie, "a.b.finch-barb.ts.net");
+    expect(nested.status).toBe(302);
+
+    const local = await createApp(users, cookie, "http://127.0.0.1:8787/callback", new MemoryD1(), "Local");
+    expect(local.status).toBe(200);
+    const https = await createApp(
+      users,
+      cookie,
+      "https://executor.finch-barb.ts.net/api/auth/callback/sso",
+      new MemoryD1(),
+      "Https",
+    );
+    expect(https.status).toBe(200);
+    const evil = await createApp(users, cookie, "http://evil.example/callback");
+    expect(evil.status).toBe(400);
+  });
+
+  it("ignores hosts in the document that do not match the suffix", async () => {
+    const users = new MemoryKV();
+    const audit = new MemoryD1();
+    const cookie = await adminCookie(users);
+    await users.put(
+      "oauth:http-hosts",
+      JSON.stringify({
+        hosts: ["evil.example", EXECUTOR_HOST, 5, "not-a-host"],
+      }),
+    );
+    const page = await app.request(
+      "/oauth/apps",
+      { headers: { Cookie: cookie } },
+      env(users, audit),
+    );
+    const html = await page.text();
+    expect(html).toContain(EXECUTOR_HOST);
+    expect(html).not.toContain("evil.example");
+
+    const allowed = await createApp(users, cookie, EXECUTOR_CALLBACK, audit);
+    expect(allowed.status).toBe(200);
+    const denied = await createApp(users, cookie, "http://evil.example/callback", audit, "Evil");
+    expect(denied.status).toBe(400);
+
+    const added = await postHost(users, cookie, "other.finch-barb.ts.net", audit);
+    expect(added.status).toBe(302);
+    expect(JSON.parse((await users.get("oauth:http-hosts")) ?? "{}")).toEqual({
+      hosts: [EXECUTOR_HOST, "other.finch-barb.ts.net"],
+    });
+  });
+
+  it("registers a public client for http on a listed tailnet host", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const callback = `http://${EXECUTOR_HOST}/api/oauth/callback`;
+    const register = (uris: string[]) =>
+      app.request(
+        "/oauth/register",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            client_name: "Executor",
+            redirect_uris: uris,
+            token_endpoint_auth_method: "none",
+          }),
+          headers: { "content-type": "application/json" },
+        },
+        env(users),
+      );
+
+    const before = await register([callback]);
+    expect(before.status).toBe(400);
+    expect(((await before.json()) as { error: string }).error).toBe("invalid_redirect_uri");
+
+    await postHost(users, cookie, EXECUTOR_HOST);
+    const registered = await register([callback]);
+    expect(registered.status).toBe(201);
+    const created = (await registered.json()) as {
+      client_id: string;
+      token_endpoint_auth_method: string;
+      redirect_uris: string[];
+    };
+    expect(created.client_id).toMatch(/^oc_/);
+    expect(created.token_endpoint_auth_method).toBe("none");
+    expect(created.redirect_uris).toEqual([callback]);
+
+    const again = await register([callback]);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { client_id: string }).client_id).toBe(created.client_id);
+
+    for (const uri of [
+      "http://evil.example/callback",
+      "http://localhost/callback",
+      "http://127.0.0.1/callback",
+      "https://evil.example/callback",
+      `http://user:pass@${EXECUTOR_HOST}/api/oauth/callback`,
+      `http://${EXECUTOR_HOST}/api/oauth/callback#frag`,
+      "http://other.finch-barb.ts.net/api/oauth/callback",
+    ]) {
+      const rejected = await register([uri]);
+      expect(rejected.status, uri).toBe(400);
+      expect(((await rejected.json()) as { error: string }).error).toBe("invalid_redirect_uri");
+    }
+
+    const grok = await register(["https://grok.com/connectors-oauth-exchange-code/"]);
+    expect(grok.status).toBe(201);
+  });
+
+  it("stops at 32 hostnames", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    for (let i = 0; i < 32; i++) {
+      const res = await postHost(users, cookie, `h${i}.finch-barb.ts.net`);
+      expect(res.status).toBe(302);
+    }
+    const extra = await postHost(users, cookie, "h32.finch-barb.ts.net");
+    expect(extra.status).toBe(400);
+    expect(await extra.text()).toContain("At most 32");
+  });
+
+  it("refuses the host list to someone who is not an admin", async () => {
+    const users = new MemoryKV();
+    await users.put(
+      "guest@toby.codes",
+      JSON.stringify({
+        email: "guest@toby.codes",
+        hashedPassword: await bcrypt.hash("s3cret", 4),
+        permissions: [],
+      }),
+    );
+    const login = await app.request(
+      "/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({ email: "guest@toby.codes", password: "s3cret" }),
+        headers: { Origin: "http://localhost" },
+      },
+      env(users),
+    );
+    const cookie =
+      typeof login.headers.getSetCookie === "function"
+        ? login.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ")
+        : (login.headers.get("set-cookie") ?? "").split(";")[0];
+    const res = await postHost(users, cookie, EXECUTOR_HOST);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/me");
+    expect(await users.get("oauth:http-hosts")).toBeNull();
   });
 });

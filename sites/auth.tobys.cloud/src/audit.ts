@@ -12,6 +12,8 @@ export type AuditType =
   | "passkey.delete"
   | "oauth.client.create"
   | "oauth.client.delete"
+  | "oauth.http_host.add"
+  | "oauth.http_host.remove"
   | "oauth.authorize"
   | "oauth.token";
 

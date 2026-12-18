@@ -85,6 +85,7 @@ job "go" {
               <tr><td><a href="http://brother-printer.finch-barb.ts.net/">Printer</a></td></tr>
               <tr><td><a href="http://zot.finch-barb.ts.net:80/">Registry</a></td></tr>
               <tr><td><a href="https://nomad-ui.finch-barb.ts.net/">Nomad</a></td></tr>
+              <tr><td><a href="http://executor.finch-barb.ts.net/">Executor</a></td></tr>
             </table>
 
             <h2>Kleidijk</h2>
@@ -102,6 +103,7 @@ job "go" {
             <h2>Outside</h2>
             <table>
               <tr><td><a href="https://tlwr.grafana.net/">Grafana</a></td></tr>
+              <tr><td><a href="https://search.tobys.cloud/">Search</a></td></tr>
             </table>
           </main>
           </body>

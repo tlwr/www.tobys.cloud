@@ -10,6 +10,17 @@ const CODE_PREFIX = "oauth:code:";
 const REFRESH_PREFIX = "oauth:refresh:";
 const REFRESH_GRACE_PREFIX = "oauth:refresh-grace:";
 const KEY_NAME = "oidc:signing-key";
+/**
+ * Exact hostnames allowed an http redirect. Read when an app is created
+ * and when a public client registers. Authorize keeps using the URIs
+ * stored on the client.
+ */
+const HTTP_HOSTS_KEY = "oauth:http-hosts";
+const HTTP_HOST_SUFFIX = "finch-barb.ts.net";
+const MAX_HTTP_HOSTS = 32;
+const HTTP_HOST_LABEL = /^(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/;
+const HTTP_HOST_ERROR =
+  "Hostname must be a name under finch-barb.ts.net, with no scheme or port.";
 const CODE_TTL_SEC = 120;
 const TOKEN_TTL_SEC = 3600;
 /** Connectors keep working across access-token expiry. The user signs in again after this. */
@@ -149,7 +160,76 @@ export function oidcHostAllowed(requestUrl: string, issuer: string): boolean {
   return host === new URL(issuer).hostname;
 }
 
-export function validRedirectUri(uri: string): boolean {
+function validHttpHost(host: string): boolean {
+  const suffix = `.${HTTP_HOST_SUFFIX}`;
+  if (host.length > 253 || !host.endsWith(suffix)) {
+    return false;
+  }
+  const prefix = host.slice(0, -suffix.length);
+  return prefix.split(".").every((label) => HTTP_HOST_LABEL.test(label));
+}
+
+function normalizeHttpHost(raw: string): string | null {
+  const host = raw.trim().toLowerCase().replace(/\.$/, "");
+  return validHttpHost(host) ? host : null;
+}
+
+async function readHttpHosts(kv: KVNamespace): Promise<string[]> {
+  const raw = await kv.get(HTTP_HOSTS_KEY);
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw) as { hosts?: unknown };
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.hosts)) {
+      return [];
+    }
+    return [
+      ...new Set(
+        parsed.hosts.filter((host): host is string => typeof host === "string" && validHttpHost(host)),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+type HttpHostResult =
+  | { host: string; hosts: string[]; changed: boolean }
+  | { error: string };
+
+async function addHttpHost(kv: KVNamespace, raw: string): Promise<HttpHostResult> {
+  const host = normalizeHttpHost(raw);
+  if (!host) {
+    return { error: HTTP_HOST_ERROR };
+  }
+  const hosts = await readHttpHosts(kv);
+  if (hosts.includes(host)) {
+    return { host, hosts, changed: false };
+  }
+  if (hosts.length >= MAX_HTTP_HOSTS) {
+    return { error: `At most ${MAX_HTTP_HOSTS} tailnet hosts.` };
+  }
+  const next = [...hosts, host].sort((a, b) => a.localeCompare(b));
+  await kv.put(HTTP_HOSTS_KEY, JSON.stringify({ hosts: next }));
+  return { host, hosts: next, changed: true };
+}
+
+async function removeHttpHost(kv: KVNamespace, raw: string): Promise<HttpHostResult> {
+  const host = normalizeHttpHost(raw);
+  if (!host) {
+    return { error: HTTP_HOST_ERROR };
+  }
+  const hosts = await readHttpHosts(kv);
+  if (!hosts.includes(host)) {
+    return { host, hosts, changed: false };
+  }
+  const next = hosts.filter((item) => item !== host);
+  await kv.put(HTTP_HOSTS_KEY, JSON.stringify({ hosts: next }));
+  return { host, hosts: next, changed: true };
+}
+
+export function validRedirectUri(uri: string, httpHosts: readonly string[] = []): boolean {
   try {
     const url = new URL(uri);
     if (url.username || url.password || url.hash) {
@@ -160,14 +240,16 @@ export function validRedirectUri(uri: string): boolean {
     }
     return (
       url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+      (url.hostname === "localhost" ||
+        url.hostname === "127.0.0.1" ||
+        httpHosts.includes(url.hostname))
     );
   } catch {
     return false;
   }
 }
 
-function parseRedirectList(raw: string): string[] | null {
+function parseRedirectList(raw: string, httpHosts: readonly string[]): string[] | null {
   const uris = raw
     .split(/\s+/)
     .map((s) => s.trim())
@@ -175,7 +257,7 @@ function parseRedirectList(raw: string): string[] | null {
   if (uris.length === 0 || uris.length > 10) {
     return null;
   }
-  if (uris.some((uri) => !validRedirectUri(uri))) {
+  if (uris.some((uri) => !validRedirectUri(uri, httpHosts))) {
     return null;
   }
   return [...new Set(uris)];
@@ -197,6 +279,25 @@ function publicClientRedirect(uri: string): boolean {
       !url.password &&
       !url.hash &&
       PUBLIC_CLIENT_HOSTS.has(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Public registration also accepts http on an admin-listed tailnet host. */
+function registrationRedirect(uri: string, httpHosts: readonly string[]): boolean {
+  if (publicClientRedirect(uri)) {
+    return true;
+  }
+  try {
+    const url = new URL(uri);
+    return (
+      url.protocol === "http:" &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      httpHosts.includes(url.hostname)
     );
   } catch {
     return false;
@@ -339,10 +440,11 @@ export async function createOAuthClient(
   if (trimmed.length < 1 || trimmed.length > 80) {
     return { error: "Name must be 1–80 characters." };
   }
-  const redirectUris = parseRedirectList(redirectRaw);
+  const redirectUris = parseRedirectList(redirectRaw, await readHttpHosts(kv));
   if (!redirectUris) {
     return {
-      error: "Add 1–10 redirect URIs. Use https, or http on localhost.",
+      error:
+        "Add 1–10 redirect URIs. Use https, or http on localhost or a listed tailnet host.",
     };
   }
   const wanted = requestedId.trim();
@@ -542,7 +644,12 @@ function foreignHost(c: Context): Response | null {
   return null;
 }
 
-async function adminPage(c: Context, body: string, title: string): Promise<Response> {
+async function adminPage(
+  c: Context,
+  body: string,
+  title: string,
+  status: 200 | 400 = 200,
+): Promise<Response> {
   const id = await getIdentity(c, "auth");
   return c.html(
     layout(body, {
@@ -550,12 +657,26 @@ async function adminPage(c: Context, body: string, title: string): Promise<Respo
       isAdmin: hasPermission(id, "auth:admin"),
       title,
     }),
+    status,
   );
+}
+
+async function renderApps(
+  c: Context,
+  status: 200 | 400,
+  error?: string,
+  createdApp?: { id: string; secret: string; publicClient?: boolean },
+): Promise<Response> {
+  const clients = await listOAuthClients(c.env.USERS);
+  const httpHosts = await readHttpHosts(c.env.USERS);
+  const body = `${error ? flash("error", escapeHtml(error)) : ""}${appsHtml(clients, issuerFor(c), httpHosts, createdApp)}`;
+  return adminPage(c, body, "OAuth apps", status);
 }
 
 function appsHtml(
   clients: OAuthClient[],
   issuer: string,
+  httpHosts: string[],
   createdApp?: { id: string; secret: string; publicClient?: boolean },
 ): string {
   const created = createdApp
@@ -607,6 +728,36 @@ function appsHtml(
       <label><input type="checkbox" name="public" value="1"> PKCE only, no client secret</label>
     </div>
     <button type="submit">Create app</button>
+  </form>
+  <h3>HTTP tailnet hosts</h3>
+  <p class="muted">https redirects are accepted for any host. http is accepted for localhost and for a hostname in this list. A public client registering itself may also use http on a listed hostname. A name must be under finch-barb.ts.net. Removing a name leaves apps that already use it unchanged.</p>
+  <table>
+    <thead><tr><th>Hostname</th><th></th></tr></thead>
+    <tbody>${
+      httpHosts.length === 0
+        ? `<tr><td colspan="2" class="muted">No tailnet hosts yet.</td></tr>`
+        : httpHosts
+            .map(
+              (host) => `<tr>
+        <td><code>${escapeHtml(host)}</code></td>
+        <td>
+          <form method="post" action="/oauth/http-hosts/delete">
+            <input type="hidden" name="host" value="${escapeHtml(host)}">
+            <button type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>`,
+            )
+            .join("")
+    }</tbody>
+  </table>
+  <h4>Add host</h4>
+  <form method="post" action="/oauth/http-hosts">
+    <div class="row">
+      <label for="http_host">Hostname</label>
+      <input id="http_host" name="host" type="text" required placeholder="executor.finch-barb.ts.net" autocapitalize="none" spellcheck="false">
+    </div>
+    <button type="submit">Add host</button>
   </form>`;
 }
 
@@ -708,10 +859,11 @@ export async function oauthRegister(c: Context): Promise<Response> {
         ),
       ]
     : [];
+  const httpHosts = await readHttpHosts(c.env.USERS);
   if (
     redirects.length === 0 ||
     redirects.length > 10 ||
-    redirects.some((uri) => !publicClientRedirect(uri))
+    redirects.some((uri) => !registrationRedirect(uri, httpHosts))
   ) {
     return c.json({ error: "invalid_redirect_uri" }, 400);
   }
@@ -749,8 +901,7 @@ export async function oauthRegister(c: Context): Promise<Response> {
 }
 
 export async function oauthAppsGet(c: Context): Promise<Response> {
-  const clients = await listOAuthClients(c.env.USERS);
-  return adminPage(c, appsHtml(clients, issuerFor(c)), "OAuth apps");
+  return renderApps(c, 200);
 }
 
 export async function oauthAppsPost(c: Context): Promise<Response> {
@@ -764,14 +915,7 @@ export async function oauthAppsPost(c: Context): Promise<Response> {
   );
   const id = await getIdentity(c, "auth");
   if ("error" in created) {
-    const clients = await listOAuthClients(c.env.USERS);
-    return c.html(
-      layout(
-        `${flash("error", escapeHtml(created.error))}${appsHtml(clients, issuerFor(c))}`,
-        { email: id?.sub, isAdmin: true, title: "OAuth apps" },
-      ),
-      400,
-    );
+    return renderApps(c, 400, created.error);
   }
   await writeAudit(c.env.AUDIT, {
     type: "oauth.client.create",
@@ -780,16 +924,40 @@ export async function oauthAppsPost(c: Context): Promise<Response> {
     detail: created.client.name,
     ...auditMeta(c),
   });
-  const clients = await listOAuthClients(c.env.USERS);
-  return adminPage(
-    c,
-    appsHtml(clients, issuerFor(c), {
-      id: created.client.id,
-      secret: created.secret,
-      publicClient: created.client.publicClient === true,
-    }),
-    "OAuth apps",
-  );
+  return renderApps(c, 200, undefined, {
+    id: created.client.id,
+    secret: created.secret,
+    publicClient: created.client.publicClient === true,
+  });
+}
+
+async function changeListedHost(c: Context, mode: "add" | "remove"): Promise<Response> {
+  const body = await c.req.parseBody();
+  const raw = typeof body.host === "string" ? body.host : "";
+  const result =
+    mode === "add" ? await addHttpHost(c.env.USERS, raw) : await removeHttpHost(c.env.USERS, raw);
+  if ("error" in result) {
+    return renderApps(c, 400, result.error);
+  }
+  if (result.changed) {
+    const id = await getIdentity(c, "auth");
+    await writeAudit(c.env.AUDIT, {
+      type: mode === "add" ? "oauth.http_host.add" : "oauth.http_host.remove",
+      email: id?.sub ?? "",
+      actor: id?.sub ?? null,
+      detail: result.host,
+      ...auditMeta(c),
+    });
+  }
+  return c.redirect("/oauth/apps");
+}
+
+export function oauthHttpHostsAdd(c: Context): Promise<Response> {
+  return changeListedHost(c, "add");
+}
+
+export function oauthHttpHostsDelete(c: Context): Promise<Response> {
+  return changeListedHost(c, "remove");
 }
 
 export async function oauthAppsDelete(c: Context): Promise<Response> {
@@ -845,6 +1013,20 @@ function tokenScope(resource: string, plain: string): string {
   return mcp ? `openid email ${mcp.scope}` : plain;
 }
 
+/**
+ * OpenID Connect needs `openid`. An MCP client that follows the resource's
+ * WWW-Authenticate challenge asks only for that resource's scope (`erg`,
+ * `jvnl`). The access token still carries `openid email` plus that scope.
+ */
+function scopeAccepted(scope: string, resource: string): boolean {
+  const scopes = scope.split(" ").filter((part) => part.length > 0);
+  if (scopes.includes("openid")) {
+    return true;
+  }
+  const mcp = MCP_RESOURCES[resource];
+  return mcp !== undefined && scopes.includes(mcp.scope);
+}
+
 export async function oauthAuthorizeGet(c: Context): Promise<Response> {
   const blocked = foreignHost(c);
   if (blocked) {
@@ -864,7 +1046,7 @@ export async function oauthAuthorizeGet(c: Context): Promise<Response> {
       400,
     );
   }
-  if (!query.scope.split(" ").includes("openid")) {
+  if (!scopeAccepted(query.scope, query.resource)) {
     return denyAuthorize(c, query, "invalid_scope");
   }
   const session = await getIdentity(c, "auth");
@@ -906,6 +1088,9 @@ export async function oauthAuthorizePost(c: Context): Promise<Response> {
   }
   if (query.resource && !MCP_RESOURCES[query.resource]) {
     return denyAuthorize(c, query, "invalid_target");
+  }
+  if (!scopeAccepted(query.scope, query.resource)) {
+    return denyAuthorize(c, query, "invalid_scope");
   }
   const user = await getUser(c.env.USERS, session.sub);
   if (!user) {

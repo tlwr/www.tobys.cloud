@@ -30,6 +30,8 @@ import {
   oauthAppsDelete,
   oauthAppsGet,
   oauthAppsPost,
+  oauthHttpHostsAdd,
+  oauthHttpHostsDelete,
   oauthAuthorizeGet,
   oauthAuthorizePost,
   oauthDiscovery,
@@ -302,6 +304,8 @@ app.get("/oauth/userinfo", oauthUserinfo);
 app.get("/oauth/apps", requireLocalAuth(), oauthAppsGet);
 app.post("/oauth/apps", requireLocalAuth(), oauthAppsPost);
 app.post("/oauth/apps/:id/delete", requireLocalAuth(), oauthAppsDelete);
+app.post("/oauth/http-hosts", requireLocalAuth(), oauthHttpHostsAdd);
+app.post("/oauth/http-hosts/delete", requireLocalAuth(), oauthHttpHostsDelete);
 
 app.get("/", requireLocalAuth(), async (c) => {
   const users = await listUsers(c.env.USERS);
