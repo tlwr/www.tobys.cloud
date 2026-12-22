@@ -25,6 +25,8 @@ bazel-*
 
 # Local secrets (Wrangler / dotenv). Keep *.example files.
 .dev.vars
+# Household ledger import. The SQL stays outside the app and out of git.
+**/expenses-seed.sql
 .dev.env
 .env
 .env.*

@@ -33,10 +33,25 @@ const REFRESH_REUSE_SEC = 120;
 /** Audience an MCP client must request. Each resource needs its own permission. */
 export const JVNL_MCP_RESOURCE = "https://jasmijnvink.com/mcp";
 export const ERG_MCP_RESOURCE = "https://erg.tobys.cloud/mcp";
+export const EXPENSES_MCP_RESOURCE = "https://expenses.tobys.cloud/mcp";
 
-export const MCP_RESOURCES: Record<string, { permission: string; scope: string }> = {
+type McpResource = {
+  permission: string;
+  scope: string;
+  /** Added to the access-token scope when the user holds this permission. */
+  writePermission?: string;
+  writeScope?: string;
+};
+
+export const MCP_RESOURCES: Record<string, McpResource> = {
   [JVNL_MCP_RESOURCE]: { permission: "jvnl:admin", scope: "jvnl" },
   [ERG_MCP_RESOURCE]: { permission: "erg:read", scope: "erg" },
+  [EXPENSES_MCP_RESOURCE]: {
+    permission: "expenses:read",
+    scope: "expenses",
+    writePermission: "expenses:write",
+    writeScope: "expenses:write",
+  },
 };
 const PUBLIC_CLIENT_HOSTS = new Set([
   "grok.com",
@@ -1005,12 +1020,31 @@ function resourceAllowed(resource: string, permissions: string[]): boolean {
     return true;
   }
   const mcp = MCP_RESOURCES[resource];
-  return mcp !== undefined && permissions.includes(mcp.permission);
+  if (!mcp) {
+    return false;
+  }
+  if (permissions.includes(mcp.permission)) {
+    return true;
+  }
+  return (
+    mcp.writePermission !== undefined && permissions.includes(mcp.writePermission)
+  );
 }
 
-function tokenScope(resource: string, plain: string): string {
+function tokenScope(resource: string, plain: string, permissions: readonly string[]): string {
   const mcp = MCP_RESOURCES[resource];
-  return mcp ? `openid email ${mcp.scope}` : plain;
+  if (!mcp) {
+    return plain;
+  }
+  const scopes = ["openid", "email", mcp.scope];
+  if (
+    mcp.writePermission &&
+    mcp.writeScope &&
+    permissions.includes(mcp.writePermission)
+  ) {
+    scopes.push(mcp.writeScope);
+  }
+  return scopes.join(" ");
 }
 
 /**
@@ -1054,10 +1088,16 @@ export async function oauthAuthorizeGet(c: Context): Promise<Response> {
     const next = new URL(c.req.url).pathname + new URL(c.req.url).search;
     return c.redirect(`/login?next=${encodeURIComponent(next)}`);
   }
-  if (!resourceAllowed(query.resource, session.perms)) {
+  // The session cookie copies permissions at login. A grant made afterward is only on the user record.
+  const user = await getUser(c.env.USERS, session.sub);
+  if (!user) {
+    const next = new URL(c.req.url).pathname + new URL(c.req.url).search;
+    return c.redirect(`/login?next=${encodeURIComponent(next)}`);
+  }
+  if (!resourceAllowed(query.resource, user.permissions)) {
     return denyAuthorize(c, query, "access_denied");
   }
-  return adminPage(c, consentHtml(client, query, session.sub), "Authorize");
+  return adminPage(c, consentHtml(client, query, user.email), "Authorize");
 }
 
 export async function oauthAuthorizePost(c: Context): Promise<Response> {
@@ -1178,8 +1218,10 @@ async function mintedTokens(
   refreshToken: string,
 ): Promise<Response> {
   const stored = await loadSigningKey(c.env.USERS);
+  const permissions = (await getUser(c.env.USERS, email))?.permissions ?? [];
   const now = Math.floor(Date.now() / 1000);
   const issuer = issuerFor(c);
+  const accessScope = tokenScope(resource, "openid email", permissions);
   const idToken = await signJwt(stored, {
     iss: issuer,
     sub: email,
@@ -1199,7 +1241,7 @@ async function mintedTokens(
     exp: now + TOKEN_TTL_SEC,
     email,
     email_verified: emailVerified,
-    scope: tokenScope(resource, "openid email"),
+    scope: accessScope,
   });
   await writeAudit(c.env.AUDIT, {
     type: "oauth.token",
@@ -1213,7 +1255,7 @@ async function mintedTokens(
     expires_in: TOKEN_TTL_SEC,
     refresh_token: refreshToken,
     id_token: idToken,
-    scope: tokenScope(resource, "openid email profile"),
+    scope: tokenScope(resource, "openid email profile", permissions),
   });
 }
 

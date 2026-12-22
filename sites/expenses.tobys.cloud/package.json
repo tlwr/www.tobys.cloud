@@ -1,0 +1,31 @@
+{
+  "name": "expenses-tobys-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "House expense ledger for expenses.tobys.cloud",
+  "scripts": {
+    "dev": "wrangler dev --port 8787 --infer-origin-from-routes=false",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:import:local": "node tools/import-local.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply expenses --local",
+    "db:migrate": "wrangler d1 migrations apply expenses --remote"
+  },
+  "dependencies": {
+    "@tobys/auth-client": "file:../../packages/auth-client",
+    "@tobys/ui": "file:../../packages/ui",
+    "hono": "^4.13.16"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "cf": "^1.0.0-rc.7",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "sharp": "0.35.5"
+  }
+}

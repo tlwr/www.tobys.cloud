@@ -100,6 +100,11 @@ job "go" {
               <tr><td><a href="http://se-01.finch-barb.ts.net/">Web</a></td></tr>
             </table>
 
+            <h2>Money</h2>
+            <table>
+              <tr><td><a href="https://expenses.tobys.cloud/">Expenses</a></td></tr>
+            </table>
+
             <h2>Outside</h2>
             <table>
               <tr><td><a href="https://tlwr.grafana.net/">Grafana</a></td></tr>

@@ -1,6 +1,7 @@
 export {
   ALL_PERMISSIONS,
   AUTH_CLIENTS,
+  clientAccess,
   isAuthClientId,
   isLoopbackOrigin,
   originAllowed,

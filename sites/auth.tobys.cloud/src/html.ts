@@ -160,11 +160,19 @@ export function loginHtml(opts: {
   </script>`;
 }
 
+function permissionLabel(perm: string): string {
+  for (const client of Object.values(AUTH_CLIENTS)) {
+    if (client.permission === perm || client.grants?.includes(perm)) {
+      return client.label;
+    }
+  }
+  return "";
+}
+
 function permChecks(selected: string[]): string {
   return ALL_PERMISSIONS.map((perm) => {
-    const client = Object.values(AUTH_CLIENTS).find((cl) => cl.permission === perm);
     const checked = selected.includes(perm) ? " checked" : "";
-    const label = client?.label ?? "";
+    const label = permissionLabel(perm);
     return `<label><input type="checkbox" name="permissions" value="${escapeHtml(perm)}"${checked}> ${escapeHtml(perm)} <span class="muted">(${escapeHtml(label)})</span></label>`;
   }).join("\n");
 }

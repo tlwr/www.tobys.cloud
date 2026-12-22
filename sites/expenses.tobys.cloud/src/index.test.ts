@@ -1,0 +1,325 @@
+import { issuePayload, SESSION_TTL_SEC, signAuthToken } from "@tobys/auth-client";
+import { describe, expect, it } from "vitest";
+import { createApp } from "./index";
+import type { Env } from "./env";
+import { memoryLedger } from "./memory";
+import type { Ledger } from "./ledger";
+
+const SECRET = "test-secret";
+
+function appFor(ledger: Ledger) {
+  return createApp(() => ledger);
+}
+
+async function cookie(perms: string[]): Promise<string> {
+  const token = await signAuthToken(
+    SECRET,
+    issuePayload("toby@toby.codes", "expenses", perms, "session", SESSION_TTL_SEC),
+  );
+  return `auth_session=${encodeURIComponent(token)}`;
+}
+
+function env(): Env {
+  return { AUTH_JWT_SECRET: SECRET, AUTH_ISSUER: "https://auth.tobys.cloud", DB: {} as D1Database };
+}
+
+async function seedReaderLedger(): Promise<Ledger> {
+  const ledger = memoryLedger();
+  await ledger.addCategory("Keuken");
+  await ledger.addCategory("Tuin");
+  await ledger.addPerson("Toby");
+  await ledger.addExpense({
+    spentOn: "2026-01-06",
+    name: "Paint",
+    amountCents: 1995,
+    category: "Keuken",
+    person: "Toby",
+    settled: true,
+  });
+  await ledger.addExpense({
+    spentOn: "2026-01-01",
+    name: "Brush",
+    amountCents: 100,
+    category: "Keuken",
+    person: "Toby",
+    settled: true,
+  });
+  await ledger.addExpense({
+    spentOn: "2026-02-01",
+    name: "Seeds",
+    amountCents: 500,
+    category: "Tuin",
+    person: "Toby",
+    settled: true,
+  });
+  return ledger;
+}
+
+describe("expenses site", () => {
+  it("serves health and the MCP metadata without a session", async () => {
+    const app = appFor(memoryLedger());
+    expect(await (await app.request("/health", {}, env())).text()).toBe("healthy");
+    const metadata = await app.request("/.well-known/oauth-protected-resource", {}, env());
+    expect(metadata.status).toBe(200);
+    expect(await metadata.json()).toMatchObject({
+      resource: "https://expenses.tobys.cloud/mcp",
+    });
+    const home = await app.request("/", {}, env());
+    expect(home.status).toBe(302);
+    expect(home.headers.get("location")).toContain("auth.tobys.cloud/authorize");
+    expect(home.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("lets a reader see recent expenses and the reports, and refuses writes", async () => {
+    const ledger = await seedReaderLedger();
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:read"]), Origin: "http://localhost" };
+    const root = await app.request("http://localhost/?notice=saved", { headers }, env());
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/expenses?notice=saved");
+
+    const page = await app.request("http://localhost/expenses", { headers }, env());
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('class="wrap"');
+    expect(html).toContain("text-transform: uppercase");
+    expect(html).toContain("table.data tbody tr:hover td");
+    expect(html).toContain("background: var(--accent)");
+    expect(html).toContain("3 expenses, €25.95.");
+    expect(html.indexOf("Seeds")).toBeLessThan(html.indexOf("Paint"));
+    expect(html.indexOf("Paint")).toBeLessThan(html.indexOf("Brush"));
+    expect(html).toContain("€19.95");
+    expect(html).not.toContain(">Edit<");
+    expect(html).not.toMatch(/href="\/expenses\/\d+"/);
+    expect(html.indexOf(">Overdracht<")).toBeLessThan(html.indexOf(">Amount<"));
+    expect(html).toContain('sort=name&amp;order=asc');
+    expect(html).toContain('aria-sort="none"');
+    expect(html).not.toContain("NaN");
+    expect(html).toContain("<title>Expenses</title>");
+    expect(html).toContain('<h1 class="title">Expenses</h1>');
+    expect(html).not.toContain("<h2>Year</h2>");
+    expect(html).not.toContain("Add expense");
+    expect(html).not.toContain('href="/expenses/new"');
+    expect(html).not.toContain('href="/categories"');
+    expect(html).not.toContain('action="/reports"');
+
+    const filtered = await app.request("http://localhost/expenses?category=Keuken", { headers }, env());
+    const filteredHtml = await filtered.text();
+    expect(filteredHtml).toContain("Showing 2 of 3 expenses, €20.95.");
+    expect(filteredHtml).toContain("Category Keuken");
+    expect(filteredHtml).toContain("Paint");
+    expect(filteredHtml).not.toContain("Seeds");
+    expect(filteredHtml).not.toContain("NaN");
+
+    const byName = await app.request("http://localhost/expenses?sort=name&order=asc", { headers }, env());
+    const byNameHtml = await byName.text();
+    expect(byNameHtml.indexOf("Brush")).toBeLessThan(byNameHtml.indexOf("Paint"));
+    expect(byNameHtml.indexOf("Paint")).toBeLessThan(byNameHtml.indexOf("Seeds"));
+    expect(byNameHtml).toContain('aria-sort="ascending"');
+    expect(byNameHtml).toContain('sort=name&amp;order=desc');
+    const byNameDesc = await app.request("http://localhost/expenses?sort=name&order=desc", { headers }, env());
+    const byNameDescHtml = await byNameDesc.text();
+    expect(byNameDescHtml.indexOf("Seeds")).toBeLessThan(byNameDescHtml.indexOf("Paint"));
+    expect(byNameDescHtml.indexOf("Paint")).toBeLessThan(byNameDescHtml.indexOf("Brush"));
+    expect(byNameDescHtml).toContain('<th aria-sort="descending"><a href="/expenses">Name');
+    const byAmount = await app.request("http://localhost/expenses?sort=amount&order=asc", { headers }, env());
+    const byAmountHtml = await byAmount.text();
+    expect(byAmountHtml.indexOf("Brush")).toBeLessThan(byAmountHtml.indexOf("Seeds"));
+    expect(byAmountHtml.indexOf("Seeds")).toBeLessThan(byAmountHtml.indexOf("Paint"));
+    const filteredSort = await app.request("http://localhost/expenses?category=Keuken&sort=name&order=asc", { headers }, env());
+    const filteredSortHtml = await filteredSort.text();
+    expect(filteredSortHtml.indexOf("Brush")).toBeLessThan(filteredSortHtml.indexOf("Paint"));
+    expect(filteredSortHtml).not.toContain("Seeds");
+    expect(filteredSortHtml).toContain("category=Keuken");
+    expect(filteredSortHtml).toContain("order=desc");
+    const ignored = await app.request("http://localhost/expenses?sort=id&order=sideways", { headers }, env());
+    const ignoredHtml = await ignored.text();
+    expect(ignoredHtml.indexOf("Seeds")).toBeLessThan(ignoredHtml.indexOf("Paint"));
+    expect(ignoredHtml.indexOf("Paint")).toBeLessThan(ignoredHtml.indexOf("Brush"));
+
+    const gone = await app.request("http://localhost/categories", { headers }, env());
+    expect(gone.status).toBe(302);
+    expect(gone.headers.get("location")).toBe("/reports");
+
+    const reportsAll = await app.request("http://localhost/reports", { headers }, env());
+    const reportsAllHtml = await reportsAll.text();
+    expect(reportsAllHtml).toContain('href="/expenses?category=Keuken"');
+    expect(reportsAllHtml).toContain('href="/expenses?category=Tuin"');
+    expect(reportsAllHtml).toContain("€20.95");
+    expect(reportsAllHtml).toContain('class="control"');
+    expect(reportsAllHtml).toContain("<title>Expenses</title>");
+
+    const reports = await app.request("http://localhost/reports?category=Keuken", { headers }, env());
+    const reportHtml = await reports.text();
+    expect(reportHtml).toContain("<h2>Year</h2>");
+    expect(reportHtml).toContain("€20.95");
+    expect(reportHtml).not.toContain("€25.95");
+    expect(reportHtml).not.toContain("NaN");
+    expect(reportHtml).toContain('action="/reports"');
+    expect(reportHtml).toContain("Show these expenses");
+    expect(reportHtml).toContain("from=2026-01-01");
+    expect(reportHtml).toContain("/expenses?category=Keuken");
+
+    expect((await app.request("http://localhost/expenses/new", { headers }, env())).status).toBe(403);
+    expect((await app.request("http://localhost/admin", { headers }, env())).status).toBe(403);
+    const denied = await app.request("http://localhost/expenses", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "Lamp", amount: "10.00", date: "2026-12-21", category: "Keuken", person: "Toby" }),
+    }, env());
+    expect(denied.status).toBe(403);
+  });
+
+  it("lets a writer add an expense from its own page", async () => {
+    const ledger = memoryLedger();
+    await ledger.addCategory("Keuken");
+    await ledger.addPerson("Fleur");
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
+    const list = await app.request("http://localhost/expenses", { headers }, env());
+    const listHtml = await list.text();
+    expect(listHtml).toContain('href="/expenses/new"');
+    expect(listHtml).toContain("Add expense");
+    expect(listHtml).toContain('href="/admin"');
+    expect(listHtml).toContain("<title>Expenses</title>");
+    const page = await app.request("http://localhost/expenses/new", { headers }, env());
+    expect(page.status).toBe(200);
+    const newHtml = await page.text();
+    expect(newHtml).toContain("Add expense");
+    expect(newHtml).toContain("<title>Expenses</title>");
+    expect(newHtml).toContain('class="control"');
+    const invalid = await app.request("http://localhost/expenses", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({
+        name: "Lamp",
+        amount: "nope",
+        date: "2026-12-21",
+        category: "Keuken",
+        person: "Fleur",
+      }),
+    }, env());
+    expect(invalid.status).toBe(400);
+    const invalidHtml = await invalid.text();
+    expect(invalidHtml).toContain("Lamp");
+    expect(invalidHtml).toContain("nope");
+    expect(invalidHtml).toContain('class="wrap"');
+    const created = await app.request("http://localhost/expenses", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({
+        name: "Lamp",
+        amount: "12,50",
+        date: "2026-12-21",
+        category: "Keuken",
+        person: "Fleur",
+        settled: "yes",
+      }),
+    }, env());
+    expect(created.status).toBe(302);
+    expect(created.headers.get("location")).toBe("/expenses?notice=added");
+    const rows = await ledger.listExpenses({ limit: 10, offset: 0 });
+    expect(rows).toMatchObject([{ name: "Lamp", amountCents: 1250, person: "Fleur", settled: true }]);
+    expect(created.headers.get("cache-control")).toBe("private, no-store");
+
+    const addedCategory = await app.request("http://localhost/categories", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "Tuin" }),
+    }, env());
+    expect(addedCategory.status).toBe(302);
+    expect(addedCategory.headers.get("location")).toBe("/admin?notice=category");
+    const duplicate = await app.request("http://localhost/categories", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "Keuken" }),
+    }, env());
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.text()).toContain("already exists");
+    const addedPerson = await app.request("http://localhost/people", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "Alex" }),
+    }, env());
+    expect(addedPerson.status).toBe(302);
+    expect(addedPerson.headers.get("location")).toBe("/admin?notice=person");
+    const admin = await app.request("http://localhost/admin", { headers }, env());
+    const adminHtml = await admin.text();
+    expect(adminHtml).toContain("Add category");
+    expect(adminHtml).toContain("Add person");
+    expect(adminHtml).toContain('action="/categories"');
+    expect(adminHtml).toContain('action="/people"');
+  });
+
+  it("lets a writer correct and delete an expense", async () => {
+    const ledger = memoryLedger();
+    await ledger.addCategory("Keuken");
+    await ledger.addPerson("Toby");
+    const saved = await ledger.addExpense({
+      spentOn: "2026-01-06",
+      name: "Paint",
+      amountCents: 1995,
+      category: "Keuken",
+      person: "Toby",
+      settled: true,
+    });
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
+    const reader = { Cookie: await cookie(["expenses:read"]), Origin: "http://localhost" };
+    const denied = await app.request(`http://localhost/expenses/${saved.id}`, { headers: reader }, env());
+    expect(denied.status).toBe(403);
+    const named = await app.request("http://localhost/expenses", { headers }, env());
+    const namedHtml = await named.text();
+    expect(namedHtml).toContain(`<a href="/expenses/${saved.id}">Paint</a>`);
+    expect(namedHtml).not.toContain(">Edit<");
+    const edit = await app.request(`http://localhost/expenses/${saved.id}`, { headers }, env());
+    expect(edit.status).toBe(200);
+    const editHtml = await edit.text();
+    expect(editHtml).toContain("Paint");
+    expect(editHtml).toContain("<title>Expenses</title>");
+    expect(editHtml).toContain('<h1 class="title">Expenses</h1>');
+    expect(editHtml).toContain('href="/expenses"');
+    expect(editHtml).toContain('class="wrap"');
+    expect(editHtml).toContain('class="control"');
+    const updated = await app.request(`http://localhost/expenses/${saved.id}`, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({
+        name: "Lamp",
+        amount: "10.00",
+        date: "2026-12-21",
+        category: "Keuken",
+        person: "Toby",
+      }),
+    }, env());
+    expect(updated.status).toBe(302);
+    expect(updated.headers.get("location")).toBe("/expenses?notice=saved");
+    expect(await ledger.getExpense(saved.id)).toMatchObject({
+      name: "Lamp",
+      amountCents: 1000,
+      settled: false,
+    });
+    const removed = await app.request(`http://localhost/expenses/${saved.id}/delete`, {
+      method: "POST",
+      headers,
+    }, env());
+    expect(removed.status).toBe(302);
+    expect(removed.headers.get("location")).toBe("/expenses?notice=deleted");
+    expect(await ledger.getExpense(saved.id)).toBeNull();
+  });
+
+  it("rejects MCP calls without a bearer token", async () => {
+    const app = appFor(memoryLedger());
+    const response = await app.request("/mcp", { method: "POST", body: "{}" }, env());
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain('scope="expenses"');
+  });
+
+  it("refuses a stream on the MCP endpoint", async () => {
+    const app = appFor(memoryLedger());
+    const response = await app.request("/mcp", { method: "GET" }, env());
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+    expect(response.headers.get("location")).toBeNull();
+  });
+});

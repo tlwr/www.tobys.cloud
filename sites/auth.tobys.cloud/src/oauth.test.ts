@@ -1065,6 +1065,166 @@ describe("oidc", () => {
     expect(again.status).toBe(400);
   });
 
+  it("puts expenses:write on the MCP token only when the user can add rows", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const created = await app.request(
+      "/oauth/apps",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          name: "Grok expenses",
+          client_id: "oc_expenses",
+          redirect_uris: "https://grok.com/connectors-oauth-exchange-code/",
+          public: "1",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users),
+    );
+    expect(created.status).toBe(200);
+    const account = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    const challenge = await s256(VERIFIER);
+    async function mint(permissions: string[]) {
+      account.permissions = permissions;
+      await users.put("toby@toby.codes", JSON.stringify(account));
+      const consent = await app.request(
+        "/oauth/authorize",
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            response_type: "code",
+            client_id: "oc_expenses",
+            redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+            scope: "expenses",
+            code_challenge: challenge,
+            code_challenge_method: "S256",
+            resource: "https://expenses.tobys.cloud/mcp",
+          }),
+          headers: { Origin: "http://localhost", Cookie: cookie },
+        },
+        env(users),
+      );
+      return consent;
+    }
+
+    const denied = await mint(["auth:admin"]);
+    expect((await redirectTarget(denied)).searchParams.get("error")).toBe("access_denied");
+
+    const reader = await mint(["auth:admin", "expenses:read"]);
+    const readCode = (await redirectTarget(reader)).searchParams.get("code") ?? "";
+    const readToken = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: readCode,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: "oc_expenses",
+          code_verifier: VERIFIER,
+          resource: "https://expenses.tobys.cloud/mcp",
+        }),
+      },
+      env(users),
+    );
+    expect(readToken.status).toBe(200);
+    expect(((await readToken.json()) as { scope: string }).scope).toBe("openid email expenses");
+
+    const writer = await mint(["auth:admin", "expenses:write"]);
+    const writeCode = (await redirectTarget(writer)).searchParams.get("code") ?? "";
+    const writeToken = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: writeCode,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: "oc_expenses",
+          code_verifier: VERIFIER,
+          resource: "https://expenses.tobys.cloud/mcp",
+        }),
+      },
+      env(users),
+    );
+    expect(writeToken.status).toBe(200);
+    const writeBody = (await writeToken.json()) as { scope: string; refresh_token: string };
+    expect(writeBody.scope).toBe("openid email expenses expenses:write");
+
+    account.permissions = ["auth:admin", "expenses:read"];
+    await users.put("toby@toby.codes", JSON.stringify(account));
+    const refreshed = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: writeBody.refresh_token,
+          client_id: "oc_expenses",
+        }),
+      },
+      env(users),
+    );
+    expect(refreshed.status).toBe(200);
+    expect(((await refreshed.json()) as { scope: string }).scope).toBe("openid email expenses");
+  });
+
+  it("shows the expenses consent page when the grant is newer than the session", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const created = await app.request(
+      "/oauth/apps",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          name: "Executor expenses",
+          client_id: "oc_expenses_exec",
+          redirect_uris: "https://executor.finch-barb.ts.net/api/oauth/callback",
+          public: "1",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users),
+    );
+    expect(created.status).toBe(200);
+    const challenge = await s256(VERIFIER);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: "oc_expenses_exec",
+      redirect_uri: "https://executor.finch-barb.ts.net/api/oauth/callback",
+      scope: "expenses",
+      state: "xyz",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      resource: "https://expenses.tobys.cloud/mcp",
+    });
+    const stale = await app.request(
+      `/oauth/authorize?${query}`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect((await redirectTarget(stale)).searchParams.get("error")).toBe("access_denied");
+
+    const account = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    account.permissions = ["auth:admin", "expenses:read"];
+    await users.put("toby@toby.codes", JSON.stringify(account));
+    const granted = await app.request(
+      `/oauth/authorize?${query}`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect(granted.status).toBe(200);
+    const html = await granted.text();
+    expect(html).toContain("Authorize Executor expenses");
+    expect(html).toContain(">Allow</button>");
+    expect(html).not.toContain("access_denied");
+  });
+
   it("refuses OIDC on a host that is not the issuer", async () => {
     const users = new MemoryKV();
     const res = await app.request(

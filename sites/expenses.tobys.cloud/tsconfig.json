@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "es2021",
+    "lib": ["es2021"],
+    "strict": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "baseUrl": ".",
+    "paths": {
+      "hono": ["./node_modules/hono"],
+      "hono/cookie": ["./node_modules/hono/dist/types/helper/cookie"],
+      "hono/csrf": ["./node_modules/hono/dist/types/middleware/csrf"]
+    },
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["@cloudflare/workers-types", "vitest/globals"],
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true
+  },
+  "include": ["src/**/*", "../../packages/auth-client/**/*", "../../packages/ui/**/*"],
+  "exclude": ["node_modules"]
+}

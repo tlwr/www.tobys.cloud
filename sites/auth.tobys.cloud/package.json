@@ -6,7 +6,7 @@
   "description": "Central login and RBAC for tobys.cloud sites",
   "scripts": {
     "predev": "npm run ensure-dev-vars",
-    "dev": "wrangler dev --port 8788",
+    "dev": "wrangler dev --port 8788 --infer-origin-from-routes=false",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

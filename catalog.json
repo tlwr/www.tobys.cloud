@@ -8,7 +8,8 @@
     "assets": "assets.tobys.cloud",
     "ip": "what-is-my-ip",
     "search": "search.tobys.cloud",
-    "logs": "logs-ingest.tobys.cloud"
+    "logs": "logs-ingest.tobys.cloud",
+    "expenses": "expenses.tobys.cloud"
   },
   "packages": [
     {
@@ -141,6 +142,14 @@
       "name": "logs-ingest.tobys.cloud",
       "path": "sites/logs-ingest.tobys.cloud",
       "depends": [],
+      "node": "20",
+      "install": "npm ci",
+      "ci": ["typecheck", "test"]
+    },
+    {
+      "name": "expenses.tobys.cloud",
+      "path": "sites/expenses.tobys.cloud",
+      "depends": ["auth-client", "ui"],
       "node": "20",
       "install": "npm ci",
       "ci": ["typecheck", "test"]

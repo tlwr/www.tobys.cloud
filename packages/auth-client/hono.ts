@@ -3,7 +3,7 @@ import type { Context, Next } from "hono";
 // Cookie helpers are local so Wrangler can bundle this package without
 // resolving `hono/cookie` from packages/auth-client/node_modules.
 import {
-  AUTH_CLIENTS,
+  clientAccess,
   originAllowed,
   type AuthClientId,
 } from "./clients";
@@ -180,14 +180,16 @@ export function requireLocalAuth(permission = "auth:admin") {
 }
 
 export function requireAuth(client: AuthClientId, permission?: string) {
-  const perm = permission ?? AUTH_CLIENTS[client].permission;
   return async (c: Context, next: Next): Promise<Response | void> => {
     const id = await getIdentity(c, client);
-    if (id && hasPermission(id, perm)) {
+    const allowed =
+      id !== null &&
+      (permission ? hasPermission(id, permission) : clientAccess(id.perms, client));
+    if (allowed) {
       await next();
       return;
     }
-    if (id && !hasPermission(id, perm)) {
+    if (id) {
       return c.text("Forbidden", 403);
     }
     const nextPath = new URL(c.req.url).pathname + new URL(c.req.url).search;

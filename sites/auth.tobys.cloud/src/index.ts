@@ -8,8 +8,8 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import {
-  AUTH_CLIENTS,
   clearSession,
+  clientAccess,
   getIdentity,
   getJwtSecret,
   handleCallback,
@@ -186,8 +186,7 @@ async function ticketDestination(
   redirect: URL,
   next: string,
 ): Promise<{ url: string } | { error: "forbidden" | "secret" }> {
-  const perm = AUTH_CLIENTS[client].permission;
-  if (!user.permissions.includes(perm)) {
+  if (!clientAccess(user.permissions, client)) {
     return { error: "forbidden" };
   }
   const secret = getJwtSecret(c);

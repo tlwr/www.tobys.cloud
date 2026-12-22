@@ -1,10 +1,22 @@
-export type AuthClientId = "auth" | "toby-codes" | "jvnl" | "utilityroom" | "erg";
+export type AuthClientId =
+  | "auth"
+  | "toby-codes"
+  | "jvnl"
+  | "utilityroom"
+  | "erg"
+  | "expenses";
 
 export type AuthClient = {
   id: AuthClientId;
   /** JWT `aud` and human label */
   label: string;
+  /** Permission that opens the site. */
   permission: string;
+  /**
+   * Further permissions an admin can grant for this app.
+   * Holding one of these also opens the site.
+   */
+  grants?: readonly string[];
   /** HTTPS origins allowed when the Worker request itself is not loopback. */
   origins: string[];
   /** Loopback origins allowed only when the Worker request is loopback. */
@@ -62,11 +74,32 @@ export const AUTH_CLIENTS: Record<AuthClientId, AuthClient> = {
     origins: ["https://erg.tobys.cloud"],
     devOrigins: APP_DEV_ORIGINS,
   },
+  expenses: {
+    id: "expenses",
+    label: "expenses.tobys.cloud",
+    permission: "expenses:read",
+    grants: ["expenses:write"],
+    origins: ["https://expenses.tobys.cloud"],
+    devOrigins: APP_DEV_ORIGINS,
+  },
 };
 
-export const ALL_PERMISSIONS = Object.values(AUTH_CLIENTS).map(
-  (c) => c.permission,
-);
+export const ALL_PERMISSIONS = Object.values(AUTH_CLIENTS).flatMap((client) => [
+  client.permission,
+  ...(client.grants ?? []),
+]);
+
+/** The site opens for the primary permission or any extra grant. */
+export function clientAccess(
+  perms: readonly string[],
+  client: AuthClientId,
+): boolean {
+  const cfg = AUTH_CLIENTS[client];
+  if (perms.includes(cfg.permission)) {
+    return true;
+  }
+  return (cfg.grants ?? []).some((perm) => perms.includes(perm));
+}
 
 export function isAuthClientId(v: string): v is AuthClientId {
   return v in AUTH_CLIENTS;

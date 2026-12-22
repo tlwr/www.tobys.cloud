@@ -9,7 +9,7 @@ const email = (process.argv[2] || "toby@toby.codes").trim().toLowerCase();
 const password = process.argv[3] || "secret";
 const permissions = (
   process.argv[4] ||
-  "auth:admin,toby-codes:admin,jvnl:admin,utilityroom:admin"
+  "auth:admin,toby-codes:admin,jvnl:admin,utilityroom:admin,expenses:read,expenses:write"
 )
   .split(",")
   .map((s) => s.trim())
