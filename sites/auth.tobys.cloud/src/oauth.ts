@@ -10,6 +10,7 @@ const CLIENT_PREFIX = "oauth:client:";
 const CODE_PREFIX = "oauth:code:";
 const REFRESH_PREFIX = "oauth:refresh:";
 const REFRESH_GRACE_PREFIX = "oauth:refresh-grace:";
+const REFRESH_FAMILY_PREFIX = "oauth:family:";
 const KEY_NAME = "oidc:signing-key";
 /**
  * Exact hostnames allowed an http redirect. Read when an app is created
@@ -106,6 +107,8 @@ type RefreshRecord = {
   exp: number;
   /** SHA-256 of the successor. Set when this token is rotated. */
   replacedBy?: string;
+  /** Absent on tokens issued before families. Rotation assigns one. */
+  familyId?: string;
 };
 
 type Jwk = JsonWebKey & {
@@ -1219,10 +1222,14 @@ async function issueRefreshToken(
   kv: KVNamespace,
   fields: Omit<RefreshRecord, "exp" | "replacedBy">,
 ): Promise<string> {
+  const familyId = fields.familyId || randomId(16);
   const token = randomId(32);
   const exp = Math.floor(Date.now() / 1000) + REFRESH_TTL_SEC;
-  const record: RefreshRecord = { ...fields, exp };
+  const record: RefreshRecord = { ...fields, familyId, exp };
   await kv.put(REFRESH_PREFIX + (await sha256Hex(token)), JSON.stringify(record), {
+    expirationTtl: REFRESH_TTL_SEC,
+  });
+  await kv.put(REFRESH_FAMILY_PREFIX + familyId, "1", {
     expirationTtl: REFRESH_TTL_SEC,
   });
   return token;
@@ -1238,7 +1245,11 @@ async function revokeRefreshChain(kv: KVNamespace, hash: string): Promise<void> 
       return;
     }
     try {
-      current = (JSON.parse(raw) as RefreshRecord).replacedBy;
+      const record = JSON.parse(raw) as RefreshRecord;
+      if (record.familyId) {
+        await kv.delete(REFRESH_FAMILY_PREFIX + record.familyId);
+      }
+      current = record.replacedBy;
     } catch {
       return;
     }
@@ -1357,6 +1368,14 @@ async function oauthRefresh(
     await revokeRefreshChain(c.env.USERS, hash);
     return tokenError(c, "invalid_grant");
   }
+  if (record.familyId) {
+    const family = await c.env.USERS.get(REFRESH_FAMILY_PREFIX + record.familyId);
+    if (!family) {
+      await c.env.USERS.delete(REFRESH_PREFIX + hash);
+      await c.env.USERS.delete(REFRESH_GRACE_PREFIX + hash);
+      return tokenError(c, "invalid_grant");
+    }
+  }
   if (record.replacedBy) {
     const grace = await c.env.USERS.get(REFRESH_GRACE_PREFIX + hash);
     if (typeof grace === "string" && grace) {
@@ -1378,6 +1397,7 @@ async function oauthRefresh(
     email: record.email,
     emailVerified: record.emailVerified === true,
     resource: record.resource,
+    ...(record.familyId ? { familyId: record.familyId } : {}),
   });
   const remain = Math.max(60, record.exp - now);
   await c.env.USERS.put(

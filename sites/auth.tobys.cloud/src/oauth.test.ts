@@ -1036,6 +1036,214 @@ describe("oidc", () => {
     expect(successor.status).toBe(400);
   });
 
+  it("revokes the current refresh token after more than eight rotations", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const saved = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    saved.permissions = ["auth:admin", "erg:read"];
+    await users.put("toby@toby.codes", JSON.stringify(saved));
+    const e = env(users);
+    const registered = await app.request(
+      "/oauth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Grok",
+          redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/"],
+          token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json" },
+      },
+      e,
+    );
+    const clientId = ((await registered.json()) as { client_id: string }).client_id;
+    const consent = await app.request(
+      "/oauth/authorize",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          scope: "openid",
+          code_challenge: await s256(VERIFIER),
+          code_challenge_method: "S256",
+          resource: "https://erg.tobys.cloud/mcp",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      e,
+    );
+    const code = (await redirectTarget(consent)).searchParams.get("code") ?? "";
+    const issued = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: clientId,
+          code_verifier: VERIFIER,
+        }),
+      },
+      e,
+    );
+    let current = ((await issued.json()) as { refresh_token: string }).refresh_token;
+    const original = current;
+    for (let i = 0; i < 9; i++) {
+      const rotated = await app.request(
+        "/oauth/token",
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: current,
+            client_id: clientId,
+          }),
+        },
+        e,
+      );
+      expect(rotated.status, String(i)).toBe(200);
+      current = ((await rotated.json()) as { refresh_token: string }).refresh_token;
+    }
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(original),
+    );
+    const hash = [...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    await users.delete(`oauth:refresh-grace:${hash}`);
+    const reused = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: original,
+          client_id: clientId,
+        }),
+      },
+      e,
+    );
+    expect(reused.status).toBe(400);
+    const latest = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: current,
+          client_id: clientId,
+        }),
+      },
+      e,
+    );
+    expect(latest.status).toBe(400);
+    expect(((await latest.json()) as { error: string }).error).toBe("invalid_grant");
+  });
+
+  it("still refreshes a token that was issued before refresh families", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const saved = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    saved.permissions = ["auth:admin", "erg:read"];
+    await users.put("toby@toby.codes", JSON.stringify(saved));
+    const e = env(users);
+    const registered = await app.request(
+      "/oauth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Grok",
+          redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/"],
+          token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json" },
+      },
+      e,
+    );
+    const clientId = ((await registered.json()) as { client_id: string }).client_id;
+    const consent = await app.request(
+      "/oauth/authorize",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          scope: "openid",
+          code_challenge: await s256(VERIFIER),
+          code_challenge_method: "S256",
+          resource: "https://erg.tobys.cloud/mcp",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      e,
+    );
+    const code = (await redirectTarget(consent)).searchParams.get("code") ?? "";
+    const issued = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: clientId,
+          code_verifier: VERIFIER,
+        }),
+      },
+      e,
+    );
+    const refreshToken = ((await issued.json()) as { refresh_token: string }).refresh_token;
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(refreshToken),
+    );
+    const hash = [...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const stored = JSON.parse((await users.get(`oauth:refresh:${hash}`)) ?? "{}") as {
+      familyId?: string;
+    };
+    const familyId = stored.familyId ?? "";
+    delete stored.familyId;
+    await users.put(`oauth:refresh:${hash}`, JSON.stringify(stored));
+    await users.delete(`oauth:family:${familyId}`);
+    const rotated = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: clientId,
+        }),
+      },
+      e,
+    );
+    expect(rotated.status).toBe(200);
+    const next = ((await rotated.json()) as { refresh_token: string }).refresh_token;
+    const nextDigest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(next),
+    );
+    const nextHash = [...new Uint8Array(nextDigest)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const nextRecord = JSON.parse(
+      (await users.get(`oauth:refresh:${nextHash}`)) ?? "{}",
+    ) as { familyId?: string };
+    expect(nextRecord.familyId).toBeTruthy();
+    expect(await users.get(`oauth:family:${nextRecord.familyId}`)).toBe("1");
+  });
+
   it("refuses a code exchange after erg:read is removed", async () => {
     const users = new MemoryKV();
     const cookie = await adminCookie(users);
