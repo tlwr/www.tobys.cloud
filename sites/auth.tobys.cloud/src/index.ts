@@ -855,7 +855,9 @@ app.get("/users/:email", requireAdmin, async (c) => {
   if (!user) {
     return page(c, "<h2>Not found</h2>", { title: "404" });
   }
-  return page(c, userEditHtml(user), { title: user.email });
+  return page(c, userEditHtml(user, { nonce: cspNonce(c) }), {
+    title: user.email,
+  });
 });
 
 app.post("/users/:email/permissions", requireAdmin, async (c) => {
@@ -873,7 +875,10 @@ app.post("/users/:email/permissions", requireAdmin, async (c) => {
   ) {
     return page(
       c,
-      userEditHtml(user, { error: "Cannot remove the last auth:admin" }),
+      userEditHtml(user, {
+        error: "Cannot remove the last auth:admin",
+        nonce: cspNonce(c),
+      }),
       { title: user.email },
     );
   }
@@ -899,7 +904,7 @@ app.post("/users/:email/password", requireAdmin, async (c) => {
   const body = await c.req.parseBody();
   const password = asString(body.password);
   if (password.length < 8) {
-    return page(c, userEditHtml(user, { error: "Password too short" }), {
+    return page(c, userEditHtml(user, { error: "Password too short", nonce: cspNonce(c) }), {
       title: user.email,
     });
   }
@@ -928,7 +933,10 @@ app.post("/users/:email/delete", requireAdmin, async (c) => {
   ) {
     return page(
       c,
-      userEditHtml(user, { error: "Cannot delete the last auth:admin" }),
+      userEditHtml(user, {
+        error: "Cannot delete the last auth:admin",
+        nonce: cspNonce(c),
+      }),
       { title: user.email },
     );
   }

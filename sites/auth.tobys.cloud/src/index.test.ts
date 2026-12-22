@@ -493,6 +493,51 @@ describe("auth.tobys.cloud", () => {
     expect(await users.get("toby@toby.codes")).not.toBeNull();
   });
 
+  it("confirms deletion from a script instead of an inline handler", async () => {
+    await users.put(
+      "o'brien@example.com",
+      JSON.stringify({
+        email: "o'brien@example.com",
+        hashedPassword: await bcrypt.hash("s3cret", 4),
+        permissions: [],
+      }),
+    );
+    const cookie = await loginCookie(users);
+    const res = await app.request(
+      `/users/${encodeURIComponent("o'brien@example.com")}`,
+      { headers: { Cookie: cookie, Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('data-confirm="Delete o&#39;brien@example.com?"');
+    expect(html).not.toContain("onsubmit");
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp).not.toContain("script-src-attr");
+    expect(csp).not.toContain("cdnjs.cloudflare.com");
+    const nonce = csp.match(/'nonce-([^']+)'/)?.[1] ?? "";
+    expect(html).toContain(`nonce="${nonce}"`);
+
+    const raw = parseUser(await users.get("toby@toby.codes"));
+    await users.put(
+      "toby@toby.codes",
+      JSON.stringify({
+        ...raw,
+        passkey: { id: "cred-1", publicKey: "AQID", counter: 0 },
+      }),
+    );
+    const me = await app.request(
+      "/me",
+      { headers: { Cookie: cookie, Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    const meHtml = await me.text();
+    expect(meHtml).toContain(
+      'data-confirm="Remove your passkey? You can still log in with your password."',
+    );
+    expect(meHtml).not.toContain("onsubmit");
+  });
+
   it("rejects unauthenticated audit page", async () => {
     const res = await app.request("/audit", {}, env(users));
     expect(res.status).toBe(302);

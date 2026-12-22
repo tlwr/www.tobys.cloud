@@ -8,7 +8,19 @@ export function escapeHtml(s: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function confirmScript(nonce?: string): string {
+  return `<script${nonce ? ` nonce="${escapeHtml(nonce)}"` : ""}>
+  document.querySelectorAll("[data-confirm]").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      var message = form.getAttribute("data-confirm") || "";
+      if (!window.confirm(message)) event.preventDefault();
+    });
+  });
+  </script>`;
 }
 
 export function layout(
@@ -222,7 +234,10 @@ export function userNewHtml(opts: { email?: string; error?: string } = {}): stri
   </form>`;
 }
 
-export function userEditHtml(user: User, opts: { error?: string } = {}): string {
+export function userEditHtml(
+  user: User,
+  opts: { error?: string; nonce?: string } = {},
+): string {
   const err = opts.error ? flash("error", escapeHtml(opts.error)) : "";
   const action = `/users/${encodeURIComponent(user.email)}`;
   return `<h2>${escapeHtml(user.email)}</h2>
@@ -241,9 +256,10 @@ export function userEditHtml(user: User, opts: { error?: string } = {}): string 
     <button type="submit">Change password</button>
   </form>
   <h3>Delete</h3>
-  <form method="post" action="${action}/delete" onsubmit="return confirm('Delete ${escapeHtml(user.email)}?');">
+  <form method="post" action="${action}/delete" data-confirm="Delete ${escapeHtml(user.email)}?">
     <button type="submit">Delete user</button>
-  </form>`;
+  </form>
+  ${confirmScript(opts.nonce)}`;
 }
 
 export function meHtml(opts: {
@@ -260,7 +276,7 @@ export function meHtml(opts: {
     ? `<p>A passkey is registered on this account.</p>
   <div class="stack">
     <button type="button" id="passkey-register">Replace passkey</button>
-    <form method="post" action="/passkeys/delete" onsubmit="return confirm('Remove your passkey? You can still log in with your password.');">
+    <form method="post" action="/passkeys/delete" data-confirm="Remove your passkey? You can still log in with your password.">
       <button type="submit">Remove passkey</button>
     </form>
   </div>`
@@ -272,6 +288,7 @@ export function meHtml(opts: {
   <h3>Passkey</h3>
   <p id="passkey-status" hidden></p>
   ${passkeyBlock}
+  ${confirmScript(opts.nonce)}
   <script${opts.nonce ? ` nonce="${escapeHtml(opts.nonce)}"` : ""}>
   (function () {
     var btn = document.getElementById("passkey-register");

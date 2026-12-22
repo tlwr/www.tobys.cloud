@@ -1,10 +1,9 @@
-/** Baseline headers. Nonce covers inline scripts; event handlers stay on script-src-attr. */
+/** Baseline headers. Inline scripts carry the per-response nonce. */
 export function securityHeaders(nonce: string): Record<string, string> {
   return {
     "Content-Security-Policy": [
       "default-src 'self'",
-      `script-src 'self' https://cdnjs.cloudflare.com 'nonce-${nonce}'`,
-      "script-src-attr 'unsafe-inline'",
+      `script-src 'self' 'nonce-${nonce}'`,
       "style-src 'self' 'unsafe-inline' https://assets.tobys.cloud",
       "img-src 'self' data: https: https://assets.tobys.cloud",
       "font-src 'self' https://assets.tobys.cloud",
