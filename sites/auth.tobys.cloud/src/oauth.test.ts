@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import bcrypt from "bcryptjs";
 import { app } from "./index";
 import type { Env } from "./env";
-import { verifyOidcJwt } from "./oauth";
+import { MAX_PUBLIC_CLIENTS, verifyOidcJwt } from "./oauth";
+import { REGISTER_MAX_ATTEMPTS } from "./ratelimit";
 import { listUsers } from "./users";
 
 class MemoryKV {
@@ -1354,6 +1355,68 @@ describe("oidc", () => {
       env(users),
     );
     expect(res.status).toBe(400);
+  });
+
+  it("rejects an unknown path on a public connector host", async () => {
+    const users = new MemoryKV();
+    const res = await app.request(
+      "/oauth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Grok",
+          redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/extra"],
+          token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json" },
+      },
+      env(users),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_redirect_uri" });
+  });
+
+  it("caps public registration per IP and in total", async () => {
+    const users = new MemoryKV();
+    const host = "executor.finch-barb.ts.net";
+    await users.put("oauth:http-hosts", JSON.stringify({ hosts: [host] }));
+    const register = (i: number, ip: string) =>
+      app.request(
+        "/oauth/register",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            client_name: "Executor",
+            redirect_uris: [`https://${host}/api/oauth/callback/${i}`],
+            token_endpoint_auth_method: "none",
+          }),
+          headers: {
+            "content-type": "application/json",
+            "CF-Connecting-IP": ip,
+          },
+        },
+        env(users),
+      );
+
+    for (let i = 0; i < REGISTER_MAX_ATTEMPTS; i++) {
+      const res = await register(i, "203.0.113.8");
+      expect(res.status, String(i)).toBe(201);
+    }
+    const limited = await register(REGISTER_MAX_ATTEMPTS, "203.0.113.8");
+    expect(limited.status).toBe(429);
+    const otherIp = await register(REGISTER_MAX_ATTEMPTS, "203.0.113.9");
+    expect(otherIp.status).toBe(201);
+
+    const created = REGISTER_MAX_ATTEMPTS + 1;
+    for (let i = created; i < MAX_PUBLIC_CLIENTS; i++) {
+      const res = await register(i, `203.0.113.${(i % 20) + 10}`);
+      expect(res.status, String(i)).toBe(201);
+    }
+    const full = await register(MAX_PUBLIC_CLIENTS, "203.0.113.50");
+    expect(full.status).toBe(429);
+    const reuse = await register(0, "203.0.113.51");
+    expect(reuse.status).toBe(200);
+    expect(((await reuse.json()) as { client_id: string }).client_id).toMatch(/^oc_/);
   });
 });
 

@@ -3,6 +3,7 @@ import { flash } from "@tobys/ui";
 import type { Context } from "hono";
 import { auditMeta, writeAudit } from "./audit";
 import { escapeHtml, layout } from "./html";
+import { noteRegister, registerLimited } from "./ratelimit";
 import { getUser } from "./users";
 
 const CLIENT_PREFIX = "oauth:client:";
@@ -63,6 +64,18 @@ const PUBLIC_CLIENT_HOSTS = new Set([
   "claude.ai",
   "claude.com",
 ]);
+/**
+ * Dynamic registration on those hosts accepts only these callbacks.
+ * A listed tailnet host still accepts any path.
+ */
+const PUBLIC_CLIENT_REDIRECTS = new Set([
+  "https://grok.com/connectors-oauth-exchange-code/",
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+]);
+/** Bounds listOAuthClients. Repeat registration of an existing redirect still succeeds. */
+export const MAX_PUBLIC_CLIENTS = 200;
 
 export type OAuthClient = {
   id: string;
@@ -292,13 +305,7 @@ type ResolvedClient = {
 function publicClientRedirect(uri: string): boolean {
   try {
     const url = new URL(uri);
-    return (
-      url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      PUBLIC_CLIENT_HOSTS.has(url.hostname)
-    );
+    return !url.username && !url.password && !url.hash && PUBLIC_CLIENT_REDIRECTS.has(url.href);
   } catch {
     return false;
   }
@@ -507,14 +514,22 @@ function sameRedirects(a: string[], b: string[]): boolean {
 async function findPublicClient(
   kv: KVNamespace,
   redirectUris: string[],
-): Promise<OAuthClient | null> {
-  const matches = (await listOAuthClients(kv)).filter(
-    (client) => client.publicClient === true && sameRedirects(client.redirectUris, redirectUris),
-  );
+): Promise<{ client: OAuthClient | null; publicCount: number }> {
+  let publicCount = 0;
+  const matches: OAuthClient[] = [];
+  for (const client of await listOAuthClients(kv)) {
+    if (client.publicClient !== true) {
+      continue;
+    }
+    publicCount += 1;
+    if (sameRedirects(client.redirectUris, redirectUris)) {
+      matches.push(client);
+    }
+  }
   matches.sort(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
   );
-  return matches[0] ?? null;
+  return { client: matches[0] ?? null, publicCount };
 }
 
 function registrationDocument(client: OAuthClient) {
@@ -910,9 +925,17 @@ export async function oauthRegister(c: Context): Promise<Response> {
       400,
     );
   }
-  const existing = await findPublicClient(c.env.USERS, redirects);
+  const ip = auditMeta(c).ip;
+  if (await registerLimited(c.env.USERS, ip)) {
+    return c.json({ error: "too_many_requests" }, 429);
+  }
+  await noteRegister(c.env.USERS, ip);
+  const { client: existing, publicCount } = await findPublicClient(c.env.USERS, redirects);
   if (existing) {
     return c.json(registrationDocument(existing), 200);
+  }
+  if (publicCount >= MAX_PUBLIC_CLIENTS) {
+    return c.json({ error: "too_many_requests" }, 429);
   }
   const name =
     typeof body.client_name === "string" && body.client_name.trim()
