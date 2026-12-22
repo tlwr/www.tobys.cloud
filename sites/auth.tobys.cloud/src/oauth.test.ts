@@ -244,6 +244,7 @@ describe("oidc", () => {
       e,
     );
     expect(token.status).toBe(200);
+    expect(token.headers.get("cache-control")).toBe("no-store");
     const tokens = (await token.json()) as {
       access_token: string;
       id_token: string;
@@ -313,6 +314,32 @@ describe("oidc", () => {
       env(users),
     );
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a response type other than code", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const created = await app.request(
+      "/oauth/apps",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          name: "Notes",
+          redirect_uris: "https://notes.example/callback",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      env(users),
+    );
+    const clientId =
+      (await created.text()).match(/Client ID<\/strong> <code>(oc_[^<]+)/)?.[1] ?? "";
+    const res = await app.request(
+      `/oauth/authorize?response_type=token&client_id=${clientId}&redirect_uri=${encodeURIComponent("https://notes.example/callback")}&scope=openid&code_challenge=${await s256(VERIFIER)}&code_challenge_method=S256`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect(res.status).toBe(200);
+    expect((await redirectTarget(res)).searchParams.get("error")).toBe("invalid_request");
   });
 
   it("accepts ChatGPT's public client for the jasmijnvink MCP resource", async () => {
@@ -1006,6 +1033,68 @@ describe("oidc", () => {
     expect(((await reused.json()) as { error: string }).error).toBe("invalid_grant");
     const successor = await refresh(second.refresh_token);
     expect(successor.status).toBe(400);
+  });
+
+  it("refuses a code exchange after erg:read is removed", async () => {
+    const users = new MemoryKV();
+    const cookie = await adminCookie(users);
+    const saved = JSON.parse((await users.get("toby@toby.codes")) ?? "{}") as {
+      permissions: string[];
+    };
+    saved.permissions = ["auth:admin", "erg:read"];
+    await users.put("toby@toby.codes", JSON.stringify(saved));
+    const e = env(users);
+    const registered = await app.request(
+      "/oauth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Grok",
+          redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/"],
+          token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json" },
+      },
+      e,
+    );
+    const clientId = ((await registered.json()) as { client_id: string }).client_id;
+    const consent = await app.request(
+      "/oauth/authorize",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          scope: "openid",
+          code_challenge: await s256(VERIFIER),
+          code_challenge_method: "S256",
+          resource: "https://erg.tobys.cloud/mcp",
+        }),
+        headers: { Origin: "http://localhost", Cookie: cookie },
+      },
+      e,
+    );
+    const code = (await redirectTarget(consent)).searchParams.get("code") ?? "";
+    saved.permissions = ["auth:admin"];
+    await users.put("toby@toby.codes", JSON.stringify(saved));
+    const token = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://grok.com/connectors-oauth-exchange-code/",
+          client_id: clientId,
+          code_verifier: VERIFIER,
+        }),
+      },
+      e,
+    );
+    expect(token.status).toBe(400);
+    expect(token.headers.get("cache-control")).toBe("no-store");
+    expect(await token.json()).toEqual({ error: "invalid_grant" });
   });
 
   it("refuses a refresh after erg:read is removed", async () => {

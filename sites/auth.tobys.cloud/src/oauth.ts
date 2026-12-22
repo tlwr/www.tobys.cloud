@@ -638,6 +638,7 @@ type AuthorizeQuery = {
   codeChallenge: string;
   codeChallengeMethod: string;
   resource: string;
+  responseType: string;
 };
 
 function readAuthorize(source: {
@@ -652,6 +653,7 @@ function readAuthorize(source: {
     codeChallenge: source.get("code_challenge") ?? "",
     codeChallengeMethod: source.get("code_challenge_method") ?? "",
     resource: source.get("resource") ?? "",
+    responseType: source.get("response_type") ?? "",
   };
 }
 
@@ -1080,6 +1082,9 @@ export async function oauthAuthorizeGet(c: Context): Promise<Response> {
     return blocked;
   }
   const query = readAuthorize({ get: (name) => c.req.query(name) });
+  if (query.responseType !== "code") {
+    return denyAuthorize(c, query, "invalid_request");
+  }
   if (!pkceAccept(query)) {
     return denyAuthorize(c, query, "invalid_request");
   }
@@ -1136,7 +1141,7 @@ export async function oauthAuthorizePost(c: Context): Promise<Response> {
       400,
     );
   }
-  if (!pkceAccept(query)) {
+  if (query.responseType !== "code" || !pkceAccept(query)) {
     return denyAuthorize(c, query, "invalid_request");
   }
   if (query.resource && !MCP_RESOURCES[query.resource]) {
@@ -1183,6 +1188,7 @@ export async function oauthAuthorizePost(c: Context): Promise<Response> {
 }
 
 function tokenError(c: Context, error: string, status: 400 | 401 = 400): Response {
+  c.header("Cache-Control", "no-store");
   return c.json({ error }, status);
 }
 
@@ -1262,6 +1268,7 @@ async function mintedTokens(
     detail: client.id,
     ...auditMeta(c),
   });
+  c.header("Cache-Control", "no-store");
   return c.json({
     access_token: accessToken,
     token_type: "Bearer",
@@ -1443,6 +1450,10 @@ export async function oauthToken(c: Context): Promise<Response> {
     !verifier ||
     (await pkceS256(verifier)) !== authCode.codeChallenge
   ) {
+    return tokenError(c, "invalid_grant");
+  }
+  const account = await getUser(c.env.USERS, authCode.email);
+  if (!account || !resourceAllowed(authCode.resource, account.permissions)) {
     return tokenError(c, "invalid_grant");
   }
   const refreshToken = await issueRefreshToken(c.env.USERS, {
