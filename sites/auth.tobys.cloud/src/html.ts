@@ -77,6 +77,7 @@ export function loginHtml(opts: {
   next?: string;
   client?: string;
   redirect?: string;
+  state?: string;
   error?: string;
   nonce?: string;
 }): string {
@@ -84,6 +85,7 @@ export function loginHtml(opts: {
   const next = escapeHtml(opts.next ?? "/me");
   const client = escapeHtml(opts.client ?? "");
   const redirect = escapeHtml(opts.redirect ?? "");
+  const state = escapeHtml(opts.state ?? "");
   return `<h2>Log in</h2>
   ${err}
   <div id="passkey-error" class="flash flash-error" role="alert" hidden><span class="flash-legend">ERROR</span><span class="flash-body"></span></div>
@@ -91,6 +93,7 @@ export function loginHtml(opts: {
     <input type="hidden" name="next" value="${next}">
     <input type="hidden" name="client" value="${client}">
     <input type="hidden" name="redirect" value="${redirect}">
+    <input type="hidden" name="state" value="${state}">
     <div class="row">
       <label for="email">Email</label>
       <input id="email" type="email" name="email" autocomplete="username webauthn" required>
@@ -103,7 +106,7 @@ export function loginHtml(opts: {
   </form>
   <p class="or">or</p>
   <button type="button" id="passkey-login"
-    data-next="${next}" data-client="${client}" data-redirect="${redirect}">
+    data-next="${next}" data-client="${client}" data-redirect="${redirect}" data-state="${state}">
     Log in with a passkey
   </button>
   <script${opts.nonce ? ` nonce="${escapeHtml(opts.nonce)}"` : ""}>
@@ -145,7 +148,8 @@ export function loginHtml(opts: {
             credential: cred.toJSON(),
             next: btn.dataset.next || "/me",
             client: btn.dataset.client || "",
-            redirect: btn.dataset.redirect || ""
+            redirect: btn.dataset.redirect || "",
+            state: btn.dataset.state || ""
           })
         });
         var body = await fin.json();

@@ -15,10 +15,12 @@ import {
   handleCallback,
   hasPermission,
   isAuthClientId,
+  isLoginState,
   originAllowed,
   redirectOriginAllowed,
   requireLocalAuth,
   requireLocalSession,
+  safeRelativePath,
   setSessionCookie,
   signTicket,
   type AuthClientId,
@@ -140,13 +142,9 @@ async function page(
   );
 }
 
-/** Relative path: leading slash, not protocol-relative, no backslash. Allows `/`. */
-function safeRelativePath(raw: string | undefined | null): string | null {
-  const n = (raw ?? "").trim();
-  if (n.startsWith("/") && !n.startsWith("//") && !n.includes("\\")) {
-    return n;
-  }
-  return null;
+function loginState(raw: string | undefined | null): string {
+  const value = raw ?? "";
+  return isLoginState(value) ? value : "";
 }
 
 /** Where to send the user on auth.tobys.cloud. `/` and missing → `/me`. */
@@ -185,6 +183,7 @@ async function ticketDestination(
   client: AuthClientId,
   redirect: URL,
   next: string,
+  state: string,
 ): Promise<{ url: string } | { error: "forbidden" | "secret" }> {
   if (!clientAccess(user.permissions, client)) {
     return { error: "forbidden" };
@@ -194,9 +193,13 @@ async function ticketDestination(
     return { error: "secret" };
   }
   const ticket = await signTicket(secret, user.email, client, user.permissions);
-  const dest = new URL(redirect.toString());
+  const dest = new URL("/auth/callback", redirect.origin);
   dest.searchParams.set("ticket", ticket);
   dest.searchParams.set("next", appLanding(next));
+  const echoed = loginState(state);
+  if (echoed) {
+    dest.searchParams.set("state", echoed);
+  }
   return { url: dest.toString() };
 }
 
@@ -206,6 +209,7 @@ async function finishAuthorize(
   client: AuthClientId,
   redirect: URL,
   next: string,
+  state: string,
 ): Promise<Response> {
   const user = await getUser(c.env.USERS, email);
   if (!user) {
@@ -215,7 +219,7 @@ async function finishAuthorize(
       401,
     );
   }
-  const dest = await ticketDestination(c, user, client, redirect, next);
+  const dest = await ticketDestination(c, user, client, redirect, next, state);
   if ("error" in dest) {
     if (dest.error === "secret") {
       return c.text("AUTH_JWT_SECRET is not set", 500);
@@ -232,6 +236,7 @@ async function continueAfterAuth(
     next: string;
     client: string;
     redirect: string;
+    state?: string;
     json?: boolean;
     passkey?: boolean;
   },
@@ -252,12 +257,15 @@ async function continueAfterAuth(
       url &&
       originAllowed(opts.client, url.origin, new URL(c.req.url).origin)
     ) {
+      // Redeemable only at the app callback, never an arbitrary path on that origin.
+      const callback = new URL("/auth/callback", url.origin);
       const ticketed = await ticketDestination(
         c,
         user,
         opts.client,
-        url,
+        callback,
         opts.next,
+        opts.state ?? "",
       );
       if ("error" in ticketed) {
         if (ticketed.error === "secret") {
@@ -290,6 +298,14 @@ function cspNonce(c: AuthContext): string {
   return c.get("cspNonce") ?? "";
 }
 
+const requireAdmin = requireLocalAuth("auth:admin", async (c, email) => {
+  const user = await getUser((c as AuthContext).env.USERS, email);
+  if (!user) {
+    return null;
+  }
+  return { permissions: user.permissions };
+});
+
 app.get("/health", (c) => c.text("healthy"));
 
 app.get("/.well-known/openid-configuration", oauthDiscovery);
@@ -300,13 +316,13 @@ app.post("/oauth/authorize", oauthAuthorizePost);
 app.post("/oauth/token", oauthToken);
 app.post("/oauth/register", oauthRegister);
 app.get("/oauth/userinfo", oauthUserinfo);
-app.get("/oauth/apps", requireLocalAuth(), oauthAppsGet);
-app.post("/oauth/apps", requireLocalAuth(), oauthAppsPost);
-app.post("/oauth/apps/:id/delete", requireLocalAuth(), oauthAppsDelete);
-app.post("/oauth/http-hosts", requireLocalAuth(), oauthHttpHostsAdd);
-app.post("/oauth/http-hosts/delete", requireLocalAuth(), oauthHttpHostsDelete);
+app.get("/oauth/apps", requireAdmin, oauthAppsGet);
+app.post("/oauth/apps", requireAdmin, oauthAppsPost);
+app.post("/oauth/apps/:id/delete", requireAdmin, oauthAppsDelete);
+app.post("/oauth/http-hosts", requireAdmin, oauthHttpHostsAdd);
+app.post("/oauth/http-hosts/delete", requireAdmin, oauthHttpHostsDelete);
 
-app.get("/", requireLocalAuth(), async (c) => {
+app.get("/", requireAdmin, async (c) => {
   const users = await listUsers(c.env.USERS);
   return page(c, usersIndexHtml(users));
 });
@@ -333,7 +349,7 @@ app.get("/me", requireLocalSession(), async (c) => {
   );
 });
 
-app.get("/audit", requireLocalAuth(), async (c) => {
+app.get("/audit", requireAdmin, async (c) => {
   try {
     const { events, nextCursor } = await listAudit(c.env.AUDIT, {
       cursor: c.req.query("cursor"),
@@ -351,6 +367,7 @@ app.get("/audit", requireLocalAuth(), async (c) => {
 app.get("/login", async (c) => {
   const client = c.req.query("client") ?? "";
   const redirect = c.req.query("redirect") ?? "";
+  const state = loginState(c.req.query("state"));
   const isApp =
     isAuthClientId(client) && client !== "auth" && Boolean(redirect);
   const next = isApp
@@ -359,9 +376,11 @@ app.get("/login", async (c) => {
   const id = await getIdentity(c, "auth");
   if (id) {
     if (isApp) {
-      return c.redirect(
-        `/authorize?client=${encodeURIComponent(client)}&redirect=${encodeURIComponent(redirect)}&next=${encodeURIComponent(next)}`,
-      );
+      const params = new URLSearchParams({ client, redirect, next });
+      if (state) {
+        params.set("state", state);
+      }
+      return c.redirect(`/authorize?${params.toString()}`);
     }
     return c.redirect(next);
   }
@@ -371,6 +390,7 @@ app.get("/login", async (c) => {
         next,
         client,
         redirect,
+        state,
         nonce: cspNonce(c),
       }),
     ),
@@ -383,6 +403,7 @@ app.post("/login", async (c) => {
   const password = asString(body.password);
   const client = asString(body.client);
   const redirect = asString(body.redirect);
+  const state = loginState(asString(body.state));
   const isApp =
     isAuthClientId(client) && client !== "auth" && Boolean(redirect);
   const next = isApp
@@ -390,7 +411,16 @@ app.post("/login", async (c) => {
     : authLanding(asString(body.next));
   const show = (error: string, status: 401 | 429 | 500 = 401) =>
     c.html(
-      layout(loginHtml({ next, client, redirect, error, nonce: cspNonce(c) })),
+      layout(
+        loginHtml({
+          next,
+          client,
+          redirect,
+          state,
+          error,
+          nonce: cspNonce(c),
+        }),
+      ),
       status,
     );
 
@@ -434,7 +464,7 @@ app.post("/login", async (c) => {
     email: user.email,
     ...meta,
   });
-  return continueAfterAuth(c, user, { next, client, redirect });
+  return continueAfterAuth(c, user, { next, client, redirect, state });
 });
 
 app.post("/login/passkey/options", async (c) => {
@@ -490,6 +520,7 @@ app.post("/login/passkey", async (c) => {
     next?: string;
     client?: string;
     redirect?: string;
+    state?: string;
   };
   try {
     body = (await c.req.json()) as typeof body;
@@ -554,6 +585,7 @@ app.post("/login/passkey", async (c) => {
   });
   const client = asString(body.client);
   const redirect = asString(body.redirect);
+  const state = loginState(asString(body.state));
   const isApp =
     isAuthClientId(client) && client !== "auth" && Boolean(redirect);
   const next = isApp
@@ -563,6 +595,7 @@ app.post("/login/passkey", async (c) => {
     next,
     client,
     redirect,
+    state,
     json: true,
     passkey: true,
   });
@@ -700,6 +733,7 @@ app.get("/auth/callback", (c) => handleCallback(c, "auth"));
 app.get("/authorize", async (c) => {
   const clientRaw = c.req.query("client") ?? "";
   const redirectRaw = c.req.query("redirect") ?? "";
+  const state = loginState(c.req.query("state"));
 
   // No app client (or client=auth without a callback) → log into this admin UI.
   const dest = parseRedirect(redirectRaw);
@@ -727,9 +761,12 @@ app.get("/authorize", async (c) => {
       redirect: dest.toString(),
       next,
     });
+    if (state) {
+      params.set("state", state);
+    }
     return c.redirect(`/login?${params.toString()}`);
   }
-  return finishAuthorize(c, id.sub, clientRaw, dest, next);
+  return finishAuthorize(c, id.sub, clientRaw, dest, next, state);
 });
 
 app.get("/logout", (c) => {
@@ -761,11 +798,11 @@ app.post("/logout", async (c) => {
   return c.redirect("/login");
 });
 
-app.get("/users/new", requireLocalAuth(), async (c) => {
+app.get("/users/new", requireAdmin, async (c) => {
   return page(c, userNewHtml(), { title: "New user" });
 });
 
-app.post("/users/new", requireLocalAuth(), async (c) => {
+app.post("/users/new", requireAdmin, async (c) => {
   const body = await c.req.parseBody({ all: true });
   const email = normalizeEmail(asString(body.email));
   const password = asString(body.password);
@@ -800,7 +837,7 @@ app.post("/users/new", requireLocalAuth(), async (c) => {
   return c.redirect("/");
 });
 
-app.get("/users/:email", requireLocalAuth(), async (c) => {
+app.get("/users/:email", requireAdmin, async (c) => {
   const email = decodeURIComponent(c.req.param("email") ?? "");
   const user = await getUser(c.env.USERS, email);
   if (!user) {
@@ -809,7 +846,7 @@ app.get("/users/:email", requireLocalAuth(), async (c) => {
   return page(c, userEditHtml(user), { title: user.email });
 });
 
-app.post("/users/:email/permissions", requireLocalAuth(), async (c) => {
+app.post("/users/:email/permissions", requireAdmin, async (c) => {
   const email = decodeURIComponent(c.req.param("email") ?? "");
   const user = await getUser(c.env.USERS, email);
   if (!user) {
@@ -841,7 +878,7 @@ app.post("/users/:email/permissions", requireLocalAuth(), async (c) => {
   return c.redirect(`/users/${encodeURIComponent(user.email)}`);
 });
 
-app.post("/users/:email/password", requireLocalAuth(), async (c) => {
+app.post("/users/:email/password", requireAdmin, async (c) => {
   const email = decodeURIComponent(c.req.param("email") ?? "");
   const user = await getUser(c.env.USERS, email);
   if (!user) {
@@ -867,7 +904,7 @@ app.post("/users/:email/password", requireLocalAuth(), async (c) => {
   return c.redirect(`/users/${encodeURIComponent(user.email)}`);
 });
 
-app.post("/users/:email/delete", requireLocalAuth(), async (c) => {
+app.post("/users/:email/delete", requireAdmin, async (c) => {
   const email = decodeURIComponent(c.req.param("email") ?? "");
   const user = await getUser(c.env.USERS, email);
   if (!user) {

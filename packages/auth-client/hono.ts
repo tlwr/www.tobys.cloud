@@ -18,6 +18,14 @@ import {
 
 export const SESSION_COOKIE = "auth_session";
 
+/** One in-progress SSO login per browser. The app sets it; auth echoes it. */
+export const LOGIN_STATE_COOKIE = "auth_state";
+
+/** Covers a slow login. The ticket itself lasts two minutes after success. */
+export const LOGIN_STATE_TTL_SEC = 900;
+
+const LOGIN_STATE_RE = /^[A-Za-z0-9_-]{43}$/;
+
 export type AuthEnv = {
   AUTH_JWT_SECRET?: string;
   AUTH_ISSUER?: string;
@@ -101,6 +109,62 @@ export function hasPermission(id: AuthPayload | null, perm: string): boolean {
   return id !== null && id.perms.includes(perm);
 }
 
+/** Relative path: leading slash, not protocol-relative, no backslash. Allows `/`. */
+export function safeRelativePath(raw: string | undefined | null): string | null {
+  const n = (raw ?? "").trim();
+  if (n.startsWith("/") && !n.startsWith("//") && !n.includes("\\")) {
+    return n;
+  }
+  return null;
+}
+
+/** 32 bytes, base64url, no padding. Anything else is ignored. */
+export function isLoginState(value: string): boolean {
+  return LOGIN_STATE_RE.test(value);
+}
+
+function newLoginState(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
+  }
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function loginStatesMatch(cookie: string | null, query: string): boolean {
+  if (!cookie || !isLoginState(cookie) || !isLoginState(query)) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < cookie.length; i++) {
+    diff |= cookie.charCodeAt(i) ^ query.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function samePermissions(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const left = [...a].sort();
+  const right = [...b].sort();
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export type LiveSessionUser = {
+  permissions: string[];
+};
+
 export function authorizeUrl(
   c: Context,
   client: AuthClientId,
@@ -109,10 +173,13 @@ export function authorizeUrl(
   const issuer = getIssuer(c);
   const origin = new URL(c.req.url).origin;
   const redirect = `${origin}/auth/callback`;
+  const state = newLoginState();
+  writeCookie(c, LOGIN_STATE_COOKIE, state, LOGIN_STATE_TTL_SEC);
   const params = new URLSearchParams({
     client,
     redirect,
-    next: nextPath.startsWith("/") ? nextPath : "/",
+    next: safeRelativePath(nextPath) ?? "/",
+    state,
   });
   return `${issuer}/authorize?${params.toString()}`;
 }
@@ -163,19 +230,40 @@ export function requireLocalSession() {
   };
 }
 
-/** For the auth Worker itself — login is local, not a cross-origin authorize. */
-export function requireLocalAuth(permission = "auth:admin") {
+/**
+ * Auth Worker routes. Pass loadUser so a deleted or changed account is not
+ * trusted from the cookie. Downstream sites have no user directory.
+ */
+export function requireLocalAuth(
+  permission = "auth:admin",
+  loadUser?: (c: Context, email: string) => Promise<LiveSessionUser | null>,
+) {
   return async (c: Context, next: Next): Promise<Response | void> => {
     const id = await getIdentity(c, "auth");
-    if (id && hasPermission(id, permission)) {
-      await next();
-      return;
+    const url = new URL(c.req.url);
+    const nextPath = url.pathname + url.search;
+    if (!id) {
+      return c.redirect(`/login?next=${encodeURIComponent(nextPath)}`);
     }
-    if (id && !hasPermission(id, permission)) {
+    if (!loadUser) {
+      if (hasPermission(id, permission)) {
+        await next();
+        return;
+      }
       return c.redirect("/me");
     }
-    const nextPath = new URL(c.req.url).pathname + new URL(c.req.url).search;
-    return c.redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    const user = await loadUser(c, id.sub);
+    if (!user) {
+      clearSession(c);
+      return c.redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    }
+    if (!samePermissions(user.permissions, id.perms)) {
+      await setSessionCookie(c, { ...id, perms: user.permissions });
+    }
+    if (!user.permissions.includes(permission)) {
+      return c.redirect("/me");
+    }
+    await next();
   };
 }
 
@@ -206,7 +294,7 @@ export async function handleCallback(
     return c.text("AUTH_JWT_SECRET is not set", 500);
   }
   const ticket = c.req.query("ticket") ?? "";
-  const next = c.req.query("next") ?? "/";
+  const next = safeRelativePath(c.req.query("next")) ?? "/";
   const payload = await verifyAuthToken(secret, ticket, {
     aud: client,
     typ: "ticket",
@@ -218,9 +306,17 @@ export async function handleCallback(
   if (!originAllowed(client, requestOrigin, requestOrigin)) {
     return c.text("Invalid origin", 400);
   }
+  if (
+    !loginStatesMatch(
+      readCookie(c, LOGIN_STATE_COOKIE),
+      c.req.query("state") ?? "",
+    )
+  ) {
+    return c.text("Invalid login state", 400);
+  }
   await setSessionCookie(c, payload);
-  const path = next.startsWith("/") ? next : "/";
-  return c.redirect(path);
+  writeCookie(c, LOGIN_STATE_COOKIE, "", 0);
+  return c.redirect(next);
 }
 
 export async function signTicket(

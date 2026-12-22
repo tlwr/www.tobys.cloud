@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { app } from "./index";
 import type { Env } from "./env";
-import { issuePayload, signAuthToken } from "@tobys/auth-client";
+import {
+  LOGIN_STATE_COOKIE,
+  LOGIN_STATE_TTL_SEC,
+  issuePayload,
+  signAuthToken,
+} from "@tobys/auth-client";
 
 const JWT = "test-jwt-secret-at-least-32-chars!!";
 
@@ -38,6 +43,16 @@ async function sessionCookie(): Promise<string> {
     ),
   );
   return `auth_session=${jwt}`;
+}
+
+function setCookies(res: Response): string[] {
+  return typeof res.headers.getSetCookie === "function"
+    ? res.headers.getSetCookie()
+    : [res.headers.get("set-cookie") ?? ""].filter(Boolean);
+}
+
+function cookieValue(header: string, name: string): string {
+  return decodeURIComponent(header.split(";")[0].slice(name.length + 1));
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -107,8 +122,30 @@ describe("auth", () => {
     expect(res.headers.get("location")).toContain("https://auth.tobys.cloud/logout");
   });
 
-  it("exchanges a ticket for a session cookie", async () => {
-    const ticket = await signAuthToken(
+  it("sets one login-state cookie and puts it on the authorize URL", async () => {
+    const login = await request("/login");
+    const stateCookie = setCookies(login).find((c) =>
+      c.startsWith(`${LOGIN_STATE_COOKIE}=`),
+    );
+    expect(stateCookie).toBeTruthy();
+    expect(stateCookie).toContain("HttpOnly");
+    expect(stateCookie).toContain("SameSite=Lax");
+    expect(stateCookie).toContain(`Max-Age=${LOGIN_STATE_TTL_SEC}`);
+    expect(stateCookie).not.toContain("Secure");
+    const state = cookieValue(stateCookie ?? "", LOGIN_STATE_COOKIE);
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const loc = new URL(login.headers.get("location") ?? "");
+    expect(loc.searchParams.get("state")).toBe(state);
+
+    const secure = await app.request("https://www.toby.codes/login", {}, env());
+    const secureCookie = setCookies(secure).find((c) =>
+      c.startsWith(`${LOGIN_STATE_COOKIE}=`),
+    );
+    expect(secureCookie).toContain("Secure");
+  });
+
+  async function ticket(): Promise<string> {
+    return signAuthToken(
       JWT,
       issuePayload(
         "toby@toby.codes",
@@ -118,15 +155,65 @@ describe("auth", () => {
         120,
       ),
     );
+  }
+
+  it("exchanges a ticket for a session cookie", async () => {
+    const state = "a".repeat(43);
     const res = await request(
-      `/auth/callback?ticket=${encodeURIComponent(ticket)}&next=/admin`,
+      `/auth/callback?ticket=${encodeURIComponent(await ticket())}&next=/admin&state=${state}`,
+      { headers: { Cookie: `${LOGIN_STATE_COOKIE}=${state}` } },
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/admin");
-    const raw =
-      typeof res.headers.getSetCookie === "function"
-        ? res.headers.getSetCookie()
-        : [res.headers.get("set-cookie") ?? ""];
+    const raw = setCookies(res);
     expect(raw.some((c) => c.startsWith("auth_session="))).toBe(true);
+    expect(raw.find((c) => c.startsWith(`${LOGIN_STATE_COOKIE}=`))).toContain(
+      "Max-Age=0",
+    );
+  });
+
+  it("sends a protocol-relative next back to /", async () => {
+    const state = "b".repeat(43);
+    const signed = await ticket();
+    for (const next of ["//evil.com", "/\\evil.com"]) {
+      const res = await request(
+        `/auth/callback?ticket=${encodeURIComponent(signed)}&next=${encodeURIComponent(next)}&state=${state}`,
+        { headers: { Cookie: `${LOGIN_STATE_COOKIE}=${state}` } },
+      );
+      expect(res.status, next).toBe(302);
+      expect(res.headers.get("location"), next).toBe("/");
+      expect(setCookies(res).some((c) => c.startsWith("auth_session="))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("rejects a callback whose state does not match the cookie", async () => {
+    const res = await request(
+      `/auth/callback?ticket=${encodeURIComponent(await ticket())}&next=/admin&state=${"b".repeat(43)}`,
+      { headers: { Cookie: `${LOGIN_STATE_COOKIE}=${"a".repeat(43)}` } },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("Invalid login state");
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it("rejects a callback with no login-state cookie", async () => {
+    const res = await request(
+      `/auth/callback?ticket=${encodeURIComponent(await ticket())}&next=${encodeURIComponent("//evil.com")}&state=${"a".repeat(43)}`,
+    );
+    expect(res.status).toBe(400);
+    expect(res.headers.get("location")).toBeNull();
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it("does not forward a protocol-relative next when the ticket is bad", async () => {
+    const res = await request(
+      `/auth/callback?ticket=nope&next=${encodeURIComponent("//evil.com")}`,
+    );
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get("location") ?? "");
+    expect(loc.searchParams.get("next")).toBe("/");
+    expect(loc.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 });

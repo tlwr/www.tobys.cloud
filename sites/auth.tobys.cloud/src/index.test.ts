@@ -120,6 +120,21 @@ function cookiesOf(res: Response): string {
     .join("; ");
 }
 
+function setCookieLines(res: Response): string[] {
+  return typeof res.headers.getSetCookie === "function"
+    ? res.headers.getSetCookie()
+    : [res.headers.get("set-cookie") ?? ""].filter(Boolean);
+}
+
+async function permsFromSession(line: string): Promise<string[] | null> {
+  const raw = line.split(";")[0].slice("auth_session=".length);
+  const payload = await verifyAuthToken(SECRET, decodeURIComponent(raw), {
+    aud: "auth",
+    typ: "session",
+  });
+  return payload?.perms ?? null;
+}
+
 function mergeCookies(...parts: string[]): string {
   const map = new Map<string, string>();
   for (const part of parts.join("; ").split(";")) {
@@ -1022,5 +1037,212 @@ describe("auth.tobys.cloud", () => {
     );
     expect(await users.get("guest@toby.codes")).toBeNull();
     expect(await users.get("passkey:cred-g")).toBeNull();
+  });
+
+  const loginState = "a".repeat(43);
+
+  it("pins a posted redirect to /auth/callback and echoes state", async () => {
+    const fields = {
+      email: "toby@toby.codes",
+      client: "toby-codes",
+      redirect: "https://user:pass@www.toby.codes/health?x=1",
+      next: "/admin",
+      state: loginState,
+    };
+    const failed = await app.request(
+      "https://auth.tobys.cloud/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({ ...fields, password: "wrong" }),
+        headers: { Origin: "https://auth.tobys.cloud" },
+      },
+      env(users),
+    );
+    expect(failed.status).toBe(401);
+    const html = await failed.text();
+    expect(html).toContain(`name="state" value="${loginState}"`);
+    expect(html).toContain(`data-state="${loginState}"`);
+
+    const res = await app.request(
+      "https://auth.tobys.cloud/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({ ...fields, password: "s3cret" }),
+        headers: { Origin: "https://auth.tobys.cloud" },
+      },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get("location") ?? "");
+    expect(loc.origin).toBe("https://www.toby.codes");
+    expect(loc.username).toBe("");
+    expect(loc.pathname).toBe("/auth/callback");
+    expect(loc.searchParams.get("next")).toBe("/admin");
+    expect(loc.searchParams.get("state")).toBe(loginState);
+    expect(loc.searchParams.get("x")).toBeNull();
+    expect(loc.searchParams.get("ticket")).toBeTruthy();
+  });
+
+  it("does not echo a malformed login state", async () => {
+    const res = await app.request(
+      "https://auth.tobys.cloud/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          email: "toby@toby.codes",
+          password: "s3cret",
+          client: "toby-codes",
+          redirect: "https://www.toby.codes/auth/callback",
+          next: "/admin",
+          state: "short",
+        }),
+        headers: { Origin: "https://auth.tobys.cloud" },
+      },
+      env(users),
+    );
+    const loc = new URL(res.headers.get("location") ?? "");
+    expect(loc.pathname).toBe("/auth/callback");
+    expect(loc.searchParams.get("state")).toBeNull();
+  });
+
+  it("does not attach a ticket when authorize leaves /auth/callback", async () => {
+    const cookie = await loginCookie(users);
+    const res = await app.request(
+      `https://auth.tobys.cloud/authorize?client=toby-codes&redirect=${encodeURIComponent("https://www.toby.codes/health")}&next=/admin`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/admin");
+  });
+
+  it("forwards login state from a signed-in browser", async () => {
+    const cookie = await loginCookie(users);
+    const redirect = "https://www.toby.codes/auth/callback";
+    const start = await app.request(
+      `https://auth.tobys.cloud/login?client=toby-codes&redirect=${encodeURIComponent(redirect)}&next=/admin&state=${loginState}`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect(start.status).toBe(302);
+    const nextUrl = start.headers.get("location") ?? "";
+    expect(nextUrl).toContain(`state=${loginState}`);
+    const ticket = await app.request(
+      `https://auth.tobys.cloud${nextUrl}`,
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    const loc = new URL(ticket.headers.get("location") ?? "");
+    expect(loc.pathname).toBe("/auth/callback");
+    expect(loc.searchParams.get("state")).toBe(loginState);
+  });
+
+  it("pins a loopback login ticket to that origin's callback", async () => {
+    const res = await app.request(
+      "http://localhost:8788/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          email: "toby@toby.codes",
+          password: "s3cret",
+          client: "toby-codes",
+          redirect: "http://localhost:8787/health",
+          next: "/",
+        }),
+        headers: { Origin: "http://localhost:8788" },
+      },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get("location") ?? "");
+    expect(loc.origin).toBe("http://localhost:8787");
+    expect(loc.pathname).toBe("/auth/callback");
+    expect(loc.searchParams.get("next")).toBe("/");
+  });
+
+  it("refuses a demoted admin and rewrites the session", async () => {
+    const cookie = await loginCookie(users);
+    const stored = JSON.parse((await users.get("toby@toby.codes")) ?? "{}");
+    stored.permissions = ["toby-codes:admin"];
+    await users.put("toby@toby.codes", JSON.stringify(stored));
+    const res = await app.request(
+      "/",
+      { headers: { Cookie: cookie, Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/me");
+    const session = setCookieLines(res).find((c) =>
+      c.startsWith("auth_session="),
+    );
+    expect(await permsFromSession(session ?? "")).toEqual(["toby-codes:admin"]);
+  });
+
+  it("signs out a deleted admin", async () => {
+    const cookie = await loginCookie(users);
+    await users.delete("toby@toby.codes");
+    const res = await app.request(
+      "/audit",
+      { headers: { Cookie: cookie, Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/login");
+    const session = setCookieLines(res).find((c) =>
+      c.startsWith("auth_session="),
+    );
+    expect(session).toContain("Max-Age=0");
+  });
+
+  it("does not refresh a session whose permissions still match", async () => {
+    const cookie = await loginCookie(users);
+    const res = await app.request(
+      "/",
+      { headers: { Cookie: cookie, Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    expect(res.status).toBe(200);
+    expect(
+      setCookieLines(res).some((c) => c.startsWith("auth_session=")),
+    ).toBe(false);
+  });
+
+  it("admits a promoted admin and refreshes the session", async () => {
+    await users.put(
+      "guest@toby.codes",
+      JSON.stringify({
+        email: "guest@toby.codes",
+        hashedPassword: await bcrypt.hash("s3cret", 4),
+        permissions: ["toby-codes:admin"],
+      }),
+    );
+    const login = await app.request(
+      "/login",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          email: "guest@toby.codes",
+          password: "s3cret",
+        }),
+        headers: { Origin: "http://localhost:8788" },
+      },
+      env(users),
+    );
+    const stored = JSON.parse((await users.get("guest@toby.codes")) ?? "{}");
+    stored.permissions = ["toby-codes:admin", "auth:admin"];
+    await users.put("guest@toby.codes", JSON.stringify(stored));
+    const res = await app.request(
+      "/",
+      { headers: { Cookie: cookiesOf(login), Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    expect(res.status).toBe(200);
+    const session = setCookieLines(res).find((c) =>
+      c.startsWith("auth_session="),
+    );
+    expect(await permsFromSession(session ?? "")).toEqual([
+      "toby-codes:admin",
+      "auth:admin",
+    ]);
   });
 });
