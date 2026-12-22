@@ -233,4 +233,15 @@ describe("auth", () => {
     expect(loc.searchParams.get("next")).toBe("/");
     expect(loc.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
+
+  it("redirects a ticket whose signature is not base64", async () => {
+    const res = await request(
+      `/auth/callback?ticket=${encodeURIComponent("aaa.bbb.!!!!")}&next=/admin`,
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/authorize");
+    expect(setCookies(res).some((c) => c.startsWith("auth_session="))).toBe(
+      false,
+    );
+  });
 });

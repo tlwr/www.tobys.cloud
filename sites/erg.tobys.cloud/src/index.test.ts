@@ -100,6 +100,27 @@ describe("erg mcp", () => {
     expect(res.headers.get("www-authenticate")).toContain("scope=\"erg\"");
   });
 
+  it("rejects a bearer token whose signature is not base64", async () => {
+    const { token, publicJwk } = await caller();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ keys: [publicJwk] })),
+    );
+    const broken = `${token.split(".").slice(0, 2).join(".")}.!!!!`;
+    const res = await worker.fetch(
+      new Request("https://erg.tobys.cloud/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${broken}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      env(),
+    );
+    expect(res.status).toBe(401);
+  });
+
   it("lists read-only tools for a valid token", async () => {
     const { token, publicJwk } = await caller();
     vi.stubGlobal(

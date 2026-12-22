@@ -40,15 +40,19 @@ function b64url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function fromB64url(s: string): Uint8Array {
-  const pad = "=".repeat((4 - (s.length % 4)) % 4);
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
+function fromB64url(s: string): Uint8Array | null {
+  try {
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
   }
-  return out;
 }
 
 export function bytesToB64url(bytes: Uint8Array): string {
@@ -56,7 +60,11 @@ export function bytesToB64url(bytes: Uint8Array): string {
 }
 
 export function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
-  return fromB64url(s) as Uint8Array<ArrayBuffer>;
+  const bytes = fromB64url(s);
+  if (!bytes) {
+    throw new Error("Invalid base64url");
+  }
+  return bytes as Uint8Array<ArrayBuffer>;
 }
 
 async function hmacKey(secret: string): Promise<CryptoKey> {
@@ -93,7 +101,11 @@ function readCookie(c: Context, name: string): string | null {
     }
     const key = part.slice(0, idx).trim();
     if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
     }
   }
   return null;
@@ -144,19 +156,25 @@ export async function verifyChallenge(
   }
   const [packed, sig] = parts;
   const key = await hmacKey(secret);
+  const signature = fromB64url(sig);
+  if (!signature) {
+    return null;
+  }
   const ok = await webcrypto().subtle.verify(
     "HMAC",
     key,
-    fromB64url(sig),
+    signature,
     enc.encode(packed),
   );
   if (!ok) {
     return null;
   }
   try {
-    const payload = JSON.parse(
-      new TextDecoder().decode(fromB64url(packed)),
-    ) as WebAuthnChallenge;
+    const raw = fromB64url(packed);
+    if (!raw) {
+      return null;
+    }
+    const payload = JSON.parse(new TextDecoder().decode(raw)) as WebAuthnChallenge;
     if (
       (payload.purpose !== "register" && payload.purpose !== "login") ||
       typeof payload.challenge !== "string" ||

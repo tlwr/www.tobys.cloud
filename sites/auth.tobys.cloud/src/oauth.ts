@@ -110,15 +110,19 @@ type SigningKey = {
   publicJwk: Jwk;
 };
 
-function b64urlDecode(s: string): Uint8Array {
-  const pad = "=".repeat((4 - (s.length % 4)) % 4);
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
+function b64urlDecode(s: string): Uint8Array | null {
+  try {
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
   }
-  return out;
 }
 
 function b64urlBytes(bytes: Uint8Array): string {
@@ -593,14 +597,23 @@ export async function verifyOidcJwt(
   );
   const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
   const sig = b64urlDecode(parts[2]);
+  if (!sig) {
+    return null;
+  }
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, data);
   if (!ok) {
     return null;
   }
-  const json = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1]))) as Record<
-    string,
-    unknown
-  >;
+  let json: Record<string, unknown>;
+  try {
+    const raw = b64urlDecode(parts[1]);
+    if (!raw) {
+      return null;
+    }
+    json = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
   const exp = typeof json.exp === "number" ? json.exp : 0;
   if (exp <= Math.floor(Date.now() / 1000)) {
     return null;
@@ -1362,10 +1375,14 @@ function clientCredentials(
 ): { id: string; secret: string } {
   const header = c.req.header("Authorization") ?? "";
   if (header.startsWith("Basic ")) {
-    const decoded = atob(header.slice(6).trim());
-    const idx = decoded.indexOf(":");
-    if (idx > 0) {
-      return { id: decoded.slice(0, idx), secret: decoded.slice(idx + 1) };
+    try {
+      const decoded = atob(header.slice(6).trim());
+      const idx = decoded.indexOf(":");
+      if (idx > 0) {
+        return { id: decoded.slice(0, idx), secret: decoded.slice(idx + 1) };
+      }
+    } catch {
+      // Malformed Basic is the same as missing credentials.
     }
   }
   return {

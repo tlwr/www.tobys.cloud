@@ -145,15 +145,19 @@ const WRITE_TOOLS = [
 const TOOLS = [...READ_TOOLS, ...WRITE_TOOLS];
 const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
 
-function b64urlDecode(value: string): Uint8Array {
-  const pad = "=".repeat((4 - (value.length % 4)) % 4);
-  const b64 = value.replace(/-/g, "+").replace(/_/g, "/") + pad;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    out[i] = bin.charCodeAt(i);
+function b64urlDecode(value: string): Uint8Array | null {
+  try {
+    const pad = "=".repeat((4 - (value.length % 4)) % 4);
+    const b64 = value.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
   }
-  return out;
 }
 
 function expenseJson(row: ExpenseRow): Record<string, unknown> {
@@ -400,11 +404,19 @@ async function verifyAccessToken(token: string, jwk: Jwk, issuer: string): Promi
   }
   let header: { alg?: string };
   try {
-    header = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0]))) as { alg?: string };
+    const raw = b64urlDecode(parts[0]);
+    if (!raw) {
+      return null;
+    }
+    header = JSON.parse(new TextDecoder().decode(raw)) as { alg?: string };
   } catch {
     return null;
   }
   if (header.alg !== "RS256") {
+    return null;
+  }
+  const signature = b64urlDecode(parts[2]);
+  if (!signature) {
     return null;
   }
   const key = await crypto.subtle.importKey(
@@ -417,7 +429,7 @@ async function verifyAccessToken(token: string, jwk: Jwk, issuer: string): Promi
   const ok = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    b64urlDecode(parts[2]),
+    signature,
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
   );
   if (!ok) {
@@ -425,7 +437,11 @@ async function verifyAccessToken(token: string, jwk: Jwk, issuer: string): Promi
   }
   let claims: Record<string, unknown>;
   try {
-    claims = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1]))) as Record<string, unknown>;
+    const raw = b64urlDecode(parts[1]);
+    if (!raw) {
+      return null;
+    }
+    claims = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
   } catch {
     return null;
   }

@@ -25,15 +25,19 @@ type Caller = {
 
 type ToolResult = { text: string; isError?: boolean };
 
-function b64urlDecode(s: string): Uint8Array {
-  const pad = "=".repeat((4 - (s.length % 4)) % 4);
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
+function b64urlDecode(s: string): Uint8Array | null {
+  try {
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
   }
-  return out;
 }
 
 async function verifyAccessToken(
@@ -47,13 +51,19 @@ async function verifyAccessToken(
   }
   let header: { alg?: string };
   try {
-    header = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0]))) as {
-      alg?: string;
-    };
+    const raw = b64urlDecode(parts[0]);
+    if (!raw) {
+      return null;
+    }
+    header = JSON.parse(new TextDecoder().decode(raw)) as { alg?: string };
   } catch {
     return null;
   }
   if (header.alg !== "RS256") {
+    return null;
+  }
+  const signature = b64urlDecode(parts[2]);
+  if (!signature) {
     return null;
   }
   const key = await crypto.subtle.importKey(
@@ -67,7 +77,7 @@ async function verifyAccessToken(
   const ok = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    b64urlDecode(parts[2]),
+    signature,
     data,
   );
   if (!ok) {
@@ -75,10 +85,11 @@ async function verifyAccessToken(
   }
   let claims: Record<string, unknown>;
   try {
-    claims = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1]))) as Record<
-      string,
-      unknown
-    >;
+    const raw = b64urlDecode(parts[1]);
+    if (!raw) {
+      return null;
+    }
+    claims = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
   } catch {
     return null;
   }

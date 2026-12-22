@@ -26,15 +26,19 @@ function b64urlJson(obj: unknown): string {
   return b64url(enc.encode(JSON.stringify(obj)));
 }
 
-function fromB64url(s: string): ArrayBuffer {
-  const pad = "=".repeat((4 - (s.length % 4)) % 4);
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
+function fromB64url(s: string): ArrayBuffer | null {
+  try {
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out.buffer;
+  } catch {
+    return null;
   }
-  return out.buffer;
 }
 
 function webcrypto(): Crypto {
@@ -80,10 +84,14 @@ export async function verifyAuthToken(
   const [header, body, sig] = parts;
   const data = `${header}.${body}`;
   const key = await hmacKey(secret);
+  const signature = fromB64url(sig);
+  if (!signature) {
+    return null;
+  }
   const ok = await webcrypto().subtle.verify(
     "HMAC",
     key,
-    fromB64url(sig),
+    signature,
     enc.encode(data),
   );
   if (!ok) {
@@ -91,7 +99,11 @@ export async function verifyAuthToken(
   }
   let payload: AuthPayload;
   try {
-    payload = JSON.parse(new TextDecoder().decode(fromB64url(body))) as AuthPayload;
+    const raw = fromB64url(body);
+    if (!raw) {
+      return null;
+    }
+    payload = JSON.parse(new TextDecoder().decode(raw)) as AuthPayload;
   } catch {
     return null;
   }

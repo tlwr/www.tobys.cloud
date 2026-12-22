@@ -138,6 +138,38 @@ describe("oidc", () => {
     expect(body.keys[0]?.alg).toBe("RS256");
   });
 
+  it("rejects Basic credentials that are not base64", async () => {
+    const users = new MemoryKV();
+    const res = await app.request(
+      "/oauth/token",
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: "nope",
+        }),
+        headers: {
+          Authorization: "Basic !!!!",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+      },
+      env(users),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_client" });
+  });
+
+  it("rejects a userinfo token whose signature is not base64", async () => {
+    const users = new MemoryKV();
+    const res = await app.request(
+      "/oauth/userinfo",
+      { headers: { Authorization: "Bearer aaa.bbb.!!!!" } },
+      env(users),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_token" });
+  });
+
   it("issues an authorization code and id token", async () => {
     const users = new MemoryKV();
     const audit = new MemoryD1();

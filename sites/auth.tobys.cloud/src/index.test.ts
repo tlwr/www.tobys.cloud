@@ -1290,4 +1290,14 @@ describe("auth.tobys.cloud", () => {
       "auth:admin",
     ]);
   });
+
+  it("treats a malformed session cookie as signed out", async () => {
+    const res = await app.request(
+      "/me",
+      { headers: { Cookie: "auth_session=%E0%A4%A" } },
+      env(users),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/login");
+  });
 });
