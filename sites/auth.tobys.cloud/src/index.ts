@@ -544,9 +544,6 @@ app.post("/login/passkey", async (c) => {
   if (!user?.passkey || user.passkey.id !== credentialId) {
     return fail(email);
   }
-  if (await loginLimited(c.env.USERS, meta.ip, user.email)) {
-    return limited(user.email);
-  }
 
   const rp = webAuthnRp(c.req.url);
   try {

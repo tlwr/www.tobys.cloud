@@ -1060,6 +1060,73 @@ describe("auth.tobys.cloud", () => {
     expect(otherIp.status).toBe(401);
   });
 
+  it("lets a passkey through an email lockout and still limits the IP", async () => {
+    const raw = parseUser(await users.get("toby@toby.codes"));
+    await users.put(
+      "toby@toby.codes",
+      JSON.stringify({
+        ...raw,
+        passkey: { id: "cred-1", publicKey: "AQID", counter: 0 },
+      }),
+    );
+    await users.put("passkey:cred-1", "toby@toby.codes");
+    const lockedIp = {
+      Origin: "http://localhost:8788",
+      "CF-Connecting-IP": "203.0.113.8",
+    };
+    for (let i = 0; i < LOGIN_MAX_ATTEMPTS; i++) {
+      const res = await app.request(
+        "/login",
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            email: "toby@toby.codes",
+            password: "nope",
+          }),
+          headers: lockedIp,
+        },
+        env(users),
+      );
+      expect(res.status).toBe(401);
+    }
+    const options = await app.request(
+      "/login/passkey/options",
+      { method: "POST", headers: { Origin: "http://localhost:8788" } },
+      env(users),
+    );
+    mockAuthVerified("cred-1", 2);
+    const passkey = await app.request(
+      "/login/passkey",
+      {
+        method: "POST",
+        headers: {
+          Cookie: cookiesOf(options),
+          Origin: "http://localhost:8788",
+          "content-type": "application/json",
+          "CF-Connecting-IP": "203.0.113.9",
+        },
+        body: JSON.stringify({ credential: dummyCredential }),
+      },
+      env(users),
+    );
+    expect(passkey.status).toBe(200);
+
+    const blocked = await app.request(
+      "/login/passkey",
+      {
+        method: "POST",
+        headers: {
+          Cookie: cookiesOf(options),
+          ...lockedIp,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ credential: dummyCredential }),
+      },
+      env(users),
+    );
+    expect(blocked.status).toBe(429);
+  });
+
   it("drops the passkey index when deleting a user", async () => {
     await users.put(
       "guest@toby.codes",
