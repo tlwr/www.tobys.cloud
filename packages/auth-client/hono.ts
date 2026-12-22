@@ -8,6 +8,7 @@ import {
   type AuthClientId,
 } from "./clients";
 import {
+  LOGOUT_TTL_SEC,
   SESSION_TTL_SEC,
   TICKET_TTL_SEC,
   issuePayload,
@@ -184,13 +185,50 @@ export function authorizeUrl(
   return `${issuer}/authorize?${params.toString()}`;
 }
 
-export function logoutUrl(c: Context, nextPath = "/"): string {
+export function logoutUrl(c: Context, token: string, nextPath = "/"): string {
   const issuer = getIssuer(c);
   const origin = new URL(c.req.url).origin;
   const params = new URLSearchParams({
-    redirect: `${origin}${nextPath.startsWith("/") ? nextPath : "/"}`,
+    token,
+    redirect: `${origin}${safeRelativePath(nextPath) ?? "/"}`,
   });
   return `${issuer}/logout?${params.toString()}`;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Clear this app's cookie and answer with a page that navigates to auth.
+ * A 302 is blocked by form-action 'self' after the logout POST.
+ */
+export async function logoutHandoff(
+  c: Context,
+  client: AuthClientId,
+  nextPath = "/",
+): Promise<Response> {
+  const secret = getJwtSecret(c);
+  if (!secret) {
+    return c.text("AUTH_JWT_SECRET is not set", 500);
+  }
+  const id = await getIdentity(c, client);
+  if (!id) {
+    return c.redirect(safeRelativePath(nextPath) ?? "/");
+  }
+  const token = await signAuthToken(
+    secret,
+    issuePayload(id.sub, "auth", [], "logout", LOGOUT_TTL_SEC),
+  );
+  clearSession(c);
+  const href = escapeHtmlAttr(logoutUrl(c, token, nextPath));
+  c.header("Cache-Control", "no-store");
+  return c.html(
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>Logging out</title></head><body><p><a href="${href}">Continue</a></p></body></html>`,
+  );
 }
 
 export function clearSession(c: Context): void {

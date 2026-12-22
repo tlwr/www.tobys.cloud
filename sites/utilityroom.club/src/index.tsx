@@ -4,10 +4,9 @@
 
 import {
   authorizeUrl,
-  clearSession,
   getIsLoggedIn as getIsLoggedInCentral,
   handleCallback,
-  logoutUrl,
+  logoutHandoff,
   originAllowed,
   requireAuth as requireAuthCentral,
 } from '@tobys/auth-client'
@@ -255,7 +254,10 @@ function Layout({
               ) : (
                 <a href="/admin">admin</a>
               )}{' '}
-              | <a href="/logout">logout</a>
+              |{' '}
+              <form method="post" action="/logout" style={{ display: 'inline' }}>
+                <button type="submit">logout</button>
+              </form>
             </span>
           ) : null}
         </nav>
@@ -383,9 +385,10 @@ app.get('/project/:slug', async (c) => {
 app.get('/login', (c) => c.redirect(authorizeUrl(c, 'utilityroom', '/admin')))
 app.get('/auth/callback', (c) => handleCallback(c, 'utilityroom'))
 app.get('/logout', (c) => {
-  clearSession(c)
-  return c.redirect(logoutUrl(c, '/'))
+  c.header('Allow', 'POST')
+  return c.text('Method not allowed', 405)
 })
+app.post('/logout', (c) => logoutHandoff(c, 'utilityroom', '/'))
 
 // Protected admin page
 app.get('/admin', authMiddleware, async (c) => {

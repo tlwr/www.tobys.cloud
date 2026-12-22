@@ -4,7 +4,7 @@ import {
   clearSession as clear,
   getIsLoggedIn as gi,
   handleCallback,
-  logoutUrl,
+  logoutHandoff,
   requireAuth as req,
 } from "@tobys/auth-client";
 
@@ -24,9 +24,8 @@ export async function handleAuthCallback(c: Context): Promise<Response> {
   return handleCallback(c, CLIENT);
 }
 
-export function logoutAndRedirect(c: Context): Response {
-  clear(c);
-  return c.redirect(logoutUrl(c, "/"));
+export function logoutAndRedirect(c: Context): Promise<Response> {
+  return logoutHandoff(c, CLIENT, "/");
 }
 
 export function loginRedirect(c: Context, next = "/"): Response {

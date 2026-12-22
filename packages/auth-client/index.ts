@@ -10,6 +10,7 @@ export {
   type AuthClientId,
 } from "./clients";
 export {
+  LOGOUT_TTL_SEC,
   SESSION_TTL_SEC,
   TICKET_TTL_SEC,
   issuePayload,
@@ -31,6 +32,7 @@ export {
   handleCallback,
   hasPermission,
   isLoginState,
+  logoutHandoff,
   logoutUrl,
   requireAuth,
   requireLocalAuth,

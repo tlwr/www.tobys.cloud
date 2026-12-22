@@ -6,6 +6,7 @@ import {
   LOGIN_STATE_TTL_SEC,
   issuePayload,
   signAuthToken,
+  verifyAuthToken,
 } from "@tobys/auth-client";
 
 const JWT = "test-jwt-secret-at-least-32-chars!!";
@@ -115,11 +116,27 @@ describe("auth", () => {
     expect(admin.headers.get("cache-control")).toContain("no-store");
   });
 
-  it("logout redirects to the issuer", async () => {
+  it("logout posts a page that continues to the issuer", async () => {
     const cookie = await sessionCookie();
-    const res = await request("/logout", { headers: { Cookie: cookie } });
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toContain("https://auth.tobys.cloud/logout");
+    const get = await request("/logout", { headers: { Cookie: cookie } });
+    expect(get.status).toBe(405);
+    expect(get.headers.get("allow")).toBe("POST");
+    expect(setCookies(get)).toEqual([]);
+
+    const res = await request("/logout", {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("https://auth.tobys.cloud/logout");
+    expect(html).toContain('http-equiv="refresh"');
+    const token = html.match(/token=([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/)?.[1] ?? "";
+    const payload = await verifyAuthToken(JWT, token, { aud: "auth", typ: "logout" });
+    expect(payload?.sub).toBe("toby@toby.codes");
+    expect(setCookies(res).find((c) => c.startsWith("auth_session="))).toContain(
+      "Max-Age=0",
+    );
   });
 
   it("sets one login-state cookie and puts it on the authorize URL", async () => {

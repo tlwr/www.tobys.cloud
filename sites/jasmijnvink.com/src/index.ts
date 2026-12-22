@@ -262,7 +262,10 @@ app.get("/random", async (c) => {
 
 app.get("/inloggen", (c) => loginRedirect(c));
 app.get("/auth/callback", (c) => handleAuthCallback(c));
-app.get("/uitloggen", (c) => logoutAndRedirect(c));
+app.get("/uitloggen", (c) => {
+  c.header("Allow", "POST");
+  return c.text("Method not allowed", 405);
+});
 app.post("/uitloggen", (c) => logoutAndRedirect(c));
 
 app.get("/tags", async (c) => {

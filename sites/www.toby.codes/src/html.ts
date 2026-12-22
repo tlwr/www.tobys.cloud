@@ -5,7 +5,7 @@ export const HTMX_SCRIPT = `\n    <script src="https://cdnjs.cloudflare.com/ajax
 export function sessionNavHtml(): string {
   return `<div class="site-nav-admin">
           <a href="/admin">Admin</a>
-          <a href="/logout">Log out</a>
+          <form method="post" action="/logout" class="inline"><button type="submit">Log out</button></form>
         </div>`;
 }
 

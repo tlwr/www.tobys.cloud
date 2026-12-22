@@ -1,4 +1,4 @@
-export type TokenTyp = "ticket" | "session";
+export type TokenTyp = "ticket" | "session" | "logout";
 
 export type AuthPayload = {
   sub: string;
@@ -130,3 +130,4 @@ export function issuePayload(
 
 export const TICKET_TTL_SEC = 120;
 export const SESSION_TTL_SEC = 86400;
+export const LOGOUT_TTL_SEC = 60;

@@ -7,7 +7,7 @@ import {
 import { app } from "./index";
 import { AUDIT_PAGE_SIZE, writeAudit } from "./audit";
 import type { Env } from "./env";
-import { verifyAuthToken } from "@tobys/auth-client";
+import { issuePayload, signAuthToken, verifyAuthToken } from "@tobys/auth-client";
 import { LOGIN_MAX_ATTEMPTS } from "./ratelimit";
 import { listUsers, parseUser } from "./users";
 
@@ -532,6 +532,51 @@ describe("auth.tobys.cloud", () => {
     const failureAt = html.indexOf("login.failure");
     expect(successAt).toBeGreaterThan(-1);
     expect(failureAt).toBeGreaterThan(successAt);
+  });
+
+  it("rejects a logout handoff without a token", async () => {
+    const cookie = await loginCookie(users);
+    const res = await app.request(
+      "/logout",
+      { headers: { Cookie: cookie } },
+      env(users),
+    );
+    expect(res.status).toBe(400);
+    expect(setCookieLines(res).some((c) => c.startsWith("auth_session="))).toBe(
+      false,
+    );
+  });
+
+  it("clears the session and audits a signed logout handoff", async () => {
+    const audit = new MemoryD1();
+    const cookie = await loginCookie(users, audit);
+    const token = await signAuthToken(
+      SECRET,
+      issuePayload("toby@toby.codes", "auth", [], "logout", 60),
+    );
+    const res = await app.request(
+      `https://auth.tobys.cloud/logout?token=${encodeURIComponent(token)}&redirect=${encodeURIComponent("https://www.toby.codes/")}`,
+      { headers: { Cookie: cookie } },
+      env(users, audit),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://www.toby.codes/");
+    expect(
+      setCookieLines(res).find((c) => c.startsWith("auth_session=")),
+    ).toContain("Max-Age=0");
+    expect(
+      audit.events.some(
+        (event) => event.type === "logout" && event.email === "toby@toby.codes",
+      ),
+    ).toBe(true);
+
+    const evil = await app.request(
+      `/logout?token=${encodeURIComponent(token)}&redirect=${encodeURIComponent("https://evil.example/")}`,
+      { headers: { Cookie: cookie } },
+      env(users, audit),
+    );
+    expect(evil.status).toBe(302);
+    expect(evil.headers.get("location")).toBe("/login");
   });
 
   it("records logout from the admin form", async () => {

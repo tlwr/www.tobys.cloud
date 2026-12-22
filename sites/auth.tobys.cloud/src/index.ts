@@ -23,6 +23,7 @@ import {
   safeRelativePath,
   setSessionCookie,
   signTicket,
+  verifyAuthToken,
   type AuthClientId,
   type AuthEnv,
 } from "@tobys/auth-client";
@@ -769,8 +770,22 @@ app.get("/authorize", async (c) => {
   return finishAuthorize(c, id.sub, clientRaw, dest, next, state);
 });
 
-app.get("/logout", (c) => {
+app.get("/logout", async (c) => {
+  const secret = getJwtSecret(c);
+  const token = c.req.query("token") ?? "";
+  const payload =
+    secret && token
+      ? await verifyAuthToken(secret, token, { aud: "auth", typ: "logout" })
+      : null;
+  if (!payload) {
+    return c.text("Invalid logout", 400);
+  }
   clearSession(c);
+  await writeAudit(c.env.AUDIT, {
+    type: "logout",
+    email: payload.sub,
+    ...auditMeta(c),
+  });
   const redirect = c.req.query("redirect");
   const dest = redirect ? parseRedirect(redirect) : null;
   if (dest) {

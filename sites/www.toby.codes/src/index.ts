@@ -146,7 +146,10 @@ app.get("/posts/:slug", async (c) => {
 
 app.get("/login", (c) => loginRedirect(c));
 app.get("/auth/callback", (c) => handleAuthCallback(c));
-app.get("/logout", (c) => logoutAndRedirect(c));
+app.get("/logout", (c) => {
+  c.header("Allow", "POST");
+  return c.text("Method not allowed", 405);
+});
 app.post("/logout", (c) => logoutAndRedirect(c));
 
 // Admin (auth required; linked from nav when signed in).

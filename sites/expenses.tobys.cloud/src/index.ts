@@ -3,8 +3,7 @@ import {
   clientAccess,
   getIdentity,
   hasPermission,
-  logoutUrl,
-  clearSession,
+  logoutHandoff,
   handleCallback,
   originAllowed,
 } from "@tobys/auth-client";
@@ -144,10 +143,7 @@ export function createApp(resolve: (env: Env) => Ledger) {
     await next();
   });
 
-  app.post("/logout", (c) => {
-    clearSession(c);
-    return c.redirect(logoutUrl(c, "/"));
-  });
+  app.post("/logout", (c) => logoutHandoff(c, "expenses", "/"));
 
   app.get("/", (c) => {
     const url = new URL(c.req.url);

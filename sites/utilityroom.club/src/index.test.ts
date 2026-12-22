@@ -191,13 +191,14 @@ describe('Utility Room Club', () => {
         const logoutResponse = await mf.dispatchFetch(
           'http://localhost/logout',
           {
+            method: 'POST',
             ...(await getAuthenticatedHeaders()),
           },
         )
-        expect(logoutResponse.status).toBe(302)
-        expect(logoutResponse.headers.get('location') ?? '').toContain(
-          'https://auth.tobys.cloud/logout',
-        )
+        expect(logoutResponse.status).toBe(200)
+        const html = await logoutResponse.text()
+        expect(html).toContain('https://auth.tobys.cloud/logout')
+        expect(html).toContain('http-equiv="refresh"')
         const setCookie = logoutResponse.headers.get('set-cookie')!
         expect(setCookie).toContain('auth_session=')
         expect(setCookie).toContain('Max-Age=0')
