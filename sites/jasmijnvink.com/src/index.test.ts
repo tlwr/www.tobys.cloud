@@ -430,6 +430,25 @@ describe("jasmijnvink.com", () => {
     expect(res.headers.get("content-type")).toContain("svg");
     expect(res.headers.get("cache-control")).toContain("public");
     expect(res.headers.get("cache-tag")).toContain("image-1");
+    expect(res.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("sandboxes a signed-in picture preview", async () => {
+    const cookie = await loginCookie(users, pictures, tags);
+    const res = await app.request(
+      "/pictures/1/preview",
+      { headers: { Cookie: cookie, Origin: "http://localhost" } },
+      env(users, pictures, tags, images),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cache-control")).toContain("private");
   });
 
   it("random redirects to a visible picture", async () => {

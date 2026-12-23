@@ -176,6 +176,12 @@ async function page(
   return c.html(layout(body, { isLoggedIn: true, ...flash, ...extra }));
 }
 
+/** SVG is this origin. Sandbox stops a script when the file is opened directly. */
+function lockImage(headers: Headers): void {
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+  headers.set("X-Content-Type-Options", "nosniff");
+}
+
 function publicPage(
   c: AppContext,
   body: string,
@@ -430,6 +436,7 @@ app.get("/pictures/:id/preview", requireAuth, async (c) => {
   object.writeHttpMetadata(headers);
   headers.set("Content-Type", picture.contentType);
   headers.set("Cache-Control", PRIVATE_NO_STORE);
+  lockImage(headers);
   return c.body(object.body, { headers });
 });
 
@@ -457,6 +464,7 @@ app.get("/pictures/:id/image", async (c) => {
     "Cache-Tag",
     uniqueTags(["pages", "pictures", `image-${id}`, `picture-${id}`]).join(","),
   );
+  lockImage(headers);
   return c.body(object.body, { headers });
 });
 
