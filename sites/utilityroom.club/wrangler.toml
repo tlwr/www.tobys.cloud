@@ -1,6 +1,7 @@
 name = "utilityroom-club"
 main = "src/index.tsx"
 compatibility_date = "2025-04-02"
+workers_dev = false
 
 # Exceptions are sent to Discord #alerts through the shared Workers Issues destination.
 [observability]

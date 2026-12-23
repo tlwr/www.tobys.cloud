@@ -15,6 +15,7 @@ export default defineConfig({
 			},
 		},
 		entrypoint: "src/index.ts",
+		workersDev: false,
 		domains: ["issues-discord.tobys.cloud"],
 		triggers: [
 			triggers.fetch({

@@ -20,6 +20,7 @@ export default defineConfig({
 			},
 		},
 		entrypoint: "src/index.ts",
+		workersDev: false,
 		cache: {
 			enabled: true,
 			crossVersionCache: true,
@@ -64,6 +65,10 @@ export default defineConfig({
 			}),
 			IMAGES: bindings.r2({
 				name: "jasmijnvink-com-images",
+			}),
+			// Same bucket as assets.tobys.cloud. Keys are jasmijn/<file>.
+			FONTS: bindings.r2({
+				name: "tobys-cloud-fonts",
 			}),
 			ASSETS: bindings.assets(),
 		},

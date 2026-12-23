@@ -20,6 +20,7 @@ export default defineConfig({
 			},
 		},
 		entrypoint: "src/index.tsx",
+		workersDev: false,
 		domains: [
 			"utilityroom.club",
 		],

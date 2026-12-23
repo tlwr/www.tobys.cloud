@@ -23,6 +23,10 @@ export default defineConfig({
 		],
 		env: {
 			ASSETS: bindings.assets(),
+			// Licensed webfonts. Not in git.
+			FONTS: bindings.r2({
+				name: "tobys-cloud-fonts",
+			}),
 		},
 	},
 });

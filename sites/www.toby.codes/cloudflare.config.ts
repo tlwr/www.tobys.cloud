@@ -20,6 +20,7 @@ export default defineConfig({
 			},
 		},
 		entrypoint: "src/index.ts",
+		workersDev: false,
 		cache: {
 			enabled: true,
 			crossVersionCache: true,

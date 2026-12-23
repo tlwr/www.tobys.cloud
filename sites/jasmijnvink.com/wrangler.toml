@@ -1,6 +1,7 @@
 name = "jasmijnvink-com"
 main = "src/index.ts"
 compatibility_date = "2025-04-02"
+workers_dev = false
 
 # HTML and images are cached on the Site entrypoint. The default export is an
 # uncached gateway: Workers Cache keys by path, not host, and runs before the
