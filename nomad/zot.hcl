@@ -1,4 +1,4 @@
-# OCI registry on thinkcentre. zot listens on every interface, port 5000.
+# OCI registry on thinkcentre. zot listens on 127.0.0.1:5000.
 # Tailscale Serve publishes svc:zot tcp:80 to the tailnet only, as plain HTTP. The tunnel
 # is the encryption. Docker image refs are zot.finch-barb.ts.net:80/<repo>.
 # thinkcentre's daemon needs insecure-registries for that host:port.
@@ -32,7 +32,7 @@ job "zot" {
     "gc": true
   },
   "http": {
-    "address": "0.0.0.0",
+    "address": "127.0.0.1",
     "port": "5000",
     "compat": ["docker2s2"]
   },

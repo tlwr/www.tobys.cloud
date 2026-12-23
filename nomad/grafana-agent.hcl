@@ -168,10 +168,11 @@ job "grafana-agent" {
             }
           }
 
-          // zot on thinkcentre. Keep registry series and drop the Go runtime set.
+          // zot listens on 127.0.0.1:5000. Scrape the tailnet service, which
+          // proxies port 80 to that address. Keep registry series and drop the Go runtime set.
           prometheus.scrape "zot" {
             targets = [{
-              __address__ = "thinkcentre.finch-barb.ts.net:5000",
+              __address__ = "zot.finch-barb.ts.net:80",
             }]
             forward_to      = [prometheus.relabel.zot.receiver]
             job_name        = "zot"
