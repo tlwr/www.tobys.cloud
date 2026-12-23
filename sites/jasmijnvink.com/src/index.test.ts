@@ -627,6 +627,61 @@ describe("jasmijnvink.com", () => {
     expect(JSON.parse((await tags.get("portret"))!)).toContain("1");
   });
 
+  it("marks the flash cookie lax and secure only on https", async () => {
+    const cookie = await loginCookie(users, pictures, tags);
+    const e = env(users, pictures, tags, images);
+    const body = new URLSearchParams({
+      title: "Zichtbaar",
+      description: "",
+      visible: "1",
+    });
+
+    const local = await app.request(
+      "/pictures/1",
+      {
+        method: "POST",
+        body,
+        headers: { Cookie: cookie, Origin: "http://localhost" },
+      },
+      e,
+    );
+    expect(local.status).toBe(302);
+    const localCookie = (local.headers.get("set-cookie") ?? "").toLowerCase();
+    expect(localCookie).toContain("samesite=lax");
+    expect(localCookie).toContain("httponly");
+    expect(localCookie).not.toContain("secure");
+
+    const secure = await app.request(
+      "https://jasmijnvink.com/pictures/1",
+      {
+        method: "POST",
+        body,
+        headers: { Cookie: cookie, Origin: "https://jasmijnvink.com" },
+      },
+      e,
+    );
+    expect(secure.status).toBe(302);
+    const secureCookie = secure.headers.get("set-cookie") ?? "";
+    const secureLower = secureCookie.toLowerCase();
+    expect(secureLower).toContain("samesite=lax");
+    expect(secureLower).toContain("secure");
+    expect(secureLower).toContain("httponly");
+
+    const flash = secureCookie.split(";")[0];
+    const cleared = await app.request(
+      "https://jasmijnvink.com/session-nav",
+      { headers: { Cookie: `${cookie}; ${flash}` } },
+      e,
+    );
+    expect(cleared.status).toBe(200);
+    expect(await cleared.text()).toContain("Afbeelding bijgewerkt");
+    const clearCookie = (cleared.headers.get("set-cookie") ?? "").toLowerCase();
+    expect(clearCookie).toContain("flash=");
+    expect(clearCookie).toContain("samesite=lax");
+    expect(clearCookie).toContain("secure");
+    expect(clearCookie).toContain("max-age=0");
+  });
+
   it("creates and deletes a tag", async () => {
     const cookie = await loginCookie(users, pictures, tags);
     const e = env(users, pictures, tags, images);

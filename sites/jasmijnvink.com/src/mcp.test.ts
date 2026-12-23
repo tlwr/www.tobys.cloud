@@ -69,4 +69,27 @@ describe("mcp", () => {
       "oauth-protected-resource",
     );
   });
+
+  it("refuses a stream on /mcp", async () => {
+    const res = await app.request("https://jasmijnvink.com/mcp", { method: "GET" }, env(new MemoryKV(), new MemoryKV()));
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST");
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("does not apply site CSRF to /mcp", async () => {
+    const res = await app.request(
+      "https://jasmijnvink.com/mcp",
+      {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        headers: {
+          "content-type": "application/json",
+          Origin: "https://evil.example",
+        },
+      },
+      env(new MemoryKV(), new MemoryKV()),
+    );
+    expect(res.status).toBe(401);
+  });
 });

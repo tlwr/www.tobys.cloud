@@ -96,13 +96,17 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.use(
-  "*",
-  csrf({
-    origin: (origin, c) =>
-      originAllowed("jvnl", origin, new URL(c.req.url).origin),
-  }),
-);
+const csrfCheck = csrf({
+  origin: (origin, c) =>
+    originAllowed("jvnl", origin, new URL(c.req.url).origin),
+});
+app.use("*", async (c, next) => {
+  if (c.req.path === "/mcp") {
+    await next();
+    return;
+  }
+  return csrfCheck(c, next);
+});
 app.use("*", defaultPrivateCache);
 app.use("*", async (c, next) => {
   const nonce = crypto.randomUUID().replace(/-/g, "");
@@ -116,14 +120,27 @@ type AppContext = Context<{
   Variables: { cspNonce: string };
 }>;
 
+function flashCookie(c: AppContext): {
+  path: "/";
+  httpOnly: true;
+  secure: boolean;
+  sameSite: "Lax";
+} {
+  return {
+    path: "/",
+    httpOnly: true,
+    secure: new URL(c.req.url).protocol === "https:",
+    sameSite: "Lax",
+  };
+}
+
 function setFlash(
   c: AppContext,
   flash: { notice?: string; alert?: string },
 ): void {
   setCookie(c, "flash", JSON.stringify(flash), {
-    path: "/",
+    ...flashCookie(c),
     maxAge: 60,
-    httpOnly: true,
   });
 }
 
@@ -135,7 +152,7 @@ function takeFlash(c: AppContext): {
   if (!raw) {
     return {};
   }
-  deleteCookie(c, "flash", { path: "/" });
+  deleteCookie(c, "flash", flashCookie(c));
   try {
     const parsed = JSON.parse(raw) as { notice?: string; alert?: string };
     return {
@@ -203,6 +220,14 @@ app.get("/.well-known/oauth-protected-resource", (c) =>
 app.get("/.well-known/oauth-protected-resource/mcp", (c) =>
   c.json(protectedResourceMetadata(new URL(c.req.url).origin)),
 );
+// Streamable HTTP clients GET this path. A login redirect aborts the connection.
+app.use("/mcp", async (c, next) => {
+  if (c.req.method !== "POST") {
+    c.header("Allow", "POST");
+    return c.text("Method not allowed", 405);
+  }
+  await next();
+});
 app.post("/mcp", handleMcp);
 
 app.get("/beheer/chatgpt", (c) => c.redirect("/beheer/mcp", 301));
