@@ -121,9 +121,20 @@ app.get("/posts/:slug", async (c) => {
     slug = slug.slice(0, -3);
   }
 
+  // Tag only a slug that can be a cache key. A comma or a non-ByteString
+  // character would inject tags or throw inside Headers.set.
+  if (!isValidSlug(slug)) {
+    setPublicCache(c, ["posts"], "notfound");
+    if (asMarkdown) {
+      c.header("Content-Type", "text/plain; charset=utf-8");
+      return c.body("404 NOT FOUND", 404);
+    }
+    return c.html(layout("<h2>404 NOT FOUND</h2>"), 404);
+  }
+
   const post = await getPost(c.env.POSTS, slug);
   if (post === null || !post.frontmatter.visible) {
-    setPublicCache(c, slug ? [`post-${slug}`] : ["posts"], "notfound");
+    setPublicCache(c, [`post-${slug}`], "notfound");
     if (asMarkdown) {
       c.header("Content-Type", "text/plain; charset=utf-8");
       return c.body("404 NOT FOUND", 404);

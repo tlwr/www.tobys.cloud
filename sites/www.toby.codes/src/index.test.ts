@@ -185,6 +185,14 @@ describe("post routes", () => {
     expect(await res.text()).toContain("404");
   });
 
+  it("404s an invalid slug and tags the posts list", async () => {
+    for (const path of ["/posts/a,b", "/posts/%C4%80", "/posts/%C4%80.md"]) {
+      const res = await app.request(path, {}, env());
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("cache-tag"), path).toBe("pages,posts");
+    }
+  });
+
   it("serves an image from assets without forwarding validators", async () => {
     let seen = "";
     let conditional = false;

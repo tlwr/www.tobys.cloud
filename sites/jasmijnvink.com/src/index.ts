@@ -44,6 +44,7 @@ import {
 import {
   deletePicture,
   getPicture,
+  isValidPictureId,
   listPictures,
   nextPictureId,
   putPicture,
@@ -304,6 +305,12 @@ app.post("/tags/:tag/delete", requireAuth, async (c) => {
 
 app.get("/tags/:tag", async (c) => {
   const tag = (c.req.param("tag") ?? "").toLowerCase();
+  if (!isValidTag(tag)) {
+    return publicPage(c, notFoundHtml(), {
+      tags: ["pictures"],
+      notfound: true,
+    });
+  }
   const ids = await getTagPictureIds(c.env.TAGS, tag);
   if (ids === null) {
     return publicPage(c, notFoundHtml(), {
@@ -428,9 +435,13 @@ app.get("/pictures/:id/preview", requireAuth, async (c) => {
 
 app.get("/pictures/:id/image", async (c) => {
   const id = c.req.param("id") ?? "";
+  if (!isValidPictureId(id)) {
+    setPublicCache(c, ["pictures"], "notfound");
+    return c.notFound();
+  }
   const picture = await getPicture(c.env.PICTURES, id);
   if (!picture || !picture.visible) {
-    setPublicCache(c, id ? [`image-${id}`] : ["pictures"], "notfound");
+    setPublicCache(c, [`image-${id}`], "notfound");
     return c.notFound();
   }
   const object = await c.env.IMAGES.get(picture.r2Key);
@@ -451,10 +462,16 @@ app.get("/pictures/:id/image", async (c) => {
 
 app.get("/pictures/:id", async (c) => {
   const id = c.req.param("id") ?? "";
+  if (!isValidPictureId(id)) {
+    return publicPage(c, notFoundHtml(), {
+      tags: ["pictures"],
+      notfound: true,
+    });
+  }
   const picture = await getPicture(c.env.PICTURES, id);
   if (!picture || !picture.visible) {
     return publicPage(c, notFoundHtml(), {
-      tags: id ? [`picture-${id}`] : ["pictures"],
+      tags: [`picture-${id}`],
       notfound: true,
     });
   }

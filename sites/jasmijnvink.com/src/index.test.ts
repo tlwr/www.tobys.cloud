@@ -389,6 +389,22 @@ describe("jasmijnvink.com", () => {
     expect(html).not.toContain("Verborgen");
   });
 
+  it("404s an invalid tag or picture id and tags the pictures list", async () => {
+    const e = env(new MemoryKV(), new MemoryKV(), new MemoryKV());
+    for (const path of [
+      "/tags/a,b",
+      "/tags/%C4%80",
+      "/pictures/a,b",
+      "/pictures/%C4%80",
+      "/pictures/a,b/image",
+      "/pictures/%C4%80/image",
+    ]) {
+      const res = await app.request(path, {}, e);
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("cache-tag"), path).toBe("pages,pictures");
+    }
+  });
+
   it("404s hidden pictures and images for anonymous users", async () => {
     const show = await app.request(
       "/pictures/2",
