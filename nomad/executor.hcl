@@ -8,8 +8,8 @@
 # Listens on 127.0.0.1:4400. Tailscale Serve terminates TLS for svc:executor
 # and proxies to that port, as https://executor.finch-barb.ts.net/.
 # The service definition advertises tcp:80 and tcp:443. Do not run `tailscale serve reset`.
-# SSO reads nomad/jobs/executor. Until client_id and client_secret are both
-# set, the task starts with SSO off. Filling them in restarts the task.
+# SSO reads nomad/jobs/executor. The task does not start unless client_id
+# and client_secret are both set. Changing them restarts the task.
 #   nomad var put nomad/jobs/executor client_id=oc_executor client_secret=<secret>
 # Discovery is https://auth.tobys.cloud/.well-known/openid-configuration.
 # Allowed email domain is toby.codes. The redirect is
@@ -46,23 +46,21 @@ job "executor" {
         EXECUTOR_APPS_PLATFORM            = "true"
       }
 
-      # Both keys must be set. A half-filled variable would fail startup,
-      # because Executor requires the secret once discovery is configured.
+      # Both keys must be set. A missing variable or a half-filled one fails
+      # the render, so the task does not start with SSO off.
       template {
-        destination = "secrets/sso.env"
-        env         = true
-        change_mode = "restart"
-        data        = <<-EOH
-          {{ if nomadVarExists "nomad/jobs/executor" }}
+        destination          = "secrets/sso.env"
+        env                  = true
+        change_mode          = "restart"
+        error_on_missing_key = true
+        data                 = <<-EOH
           {{ with nomadVar "nomad/jobs/executor" }}
-          {{ if and .client_id .client_secret }}
+          {{ if or (not .client_id) (not .client_secret) }}{{ fail "nomad/jobs/executor requires client_id and client_secret" }}{{ end }}
           SSO_DISCOVERY_URL=https://auth.tobys.cloud/.well-known/openid-configuration
           SSO_CLIENT_ID={{ .client_id }}
           SSO_CLIENT_SECRET={{ .client_secret }}
           SSO_ALLOWED_DOMAINS=toby.codes
-          {{ end }}
-          {{ end }}
-          {{ end }}
+          {{ else }}{{ fail "nomad/jobs/executor is required" }}{{ end }}
         EOH
       }
 
