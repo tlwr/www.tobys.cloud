@@ -255,7 +255,11 @@ function Layout({
                 <a href="/admin">admin</a>
               )}{' '}
               |{' '}
-              <form method="post" action="/logout" style={{ display: 'inline' }}>
+              <form
+                method="post"
+                action="/logout"
+                style={{ display: 'inline' }}
+              >
                 <button type="submit">logout</button>
               </form>
             </span>
