@@ -25,32 +25,31 @@ function env(): Env {
 
 async function seedReaderLedger(): Promise<Ledger> {
   const ledger = memoryLedger();
-  await ledger.addCategory("Keuken");
-  await ledger.addCategory("Tuin");
   await ledger.addPerson("Toby");
+  await ledger.addPerson("Fleur");
   await ledger.addExpense({
     spentOn: "2026-01-06",
     name: "Paint",
     amountCents: 1995,
-    category: "Keuken",
     person: "Toby",
     settled: true,
+    tags: [],
   });
   await ledger.addExpense({
     spentOn: "2026-01-01",
     name: "Brush",
     amountCents: 100,
-    category: "Keuken",
     person: "Toby",
     settled: true,
+    tags: [],
   });
   await ledger.addExpense({
     spentOn: "2026-02-01",
     name: "Seeds",
     amountCents: 500,
-    category: "Tuin",
-    person: "Toby",
+    person: "Fleur",
     settled: true,
+    tags: [],
   });
   return ledger;
 }
@@ -91,7 +90,20 @@ describe("expenses site", () => {
     expect(html).toContain("€19.95");
     expect(html).not.toContain(">Edit<");
     expect(html).not.toMatch(/href="\/expenses\/\d+"/);
+    expect(html).not.toContain(">Category<");
+    expect(html).not.toContain("Add category");
+    expect(html.indexOf(">Name<")).toBeLessThan(html.indexOf(">Tags<"));
+    expect(html.indexOf(">Tags<")).toBeLessThan(html.indexOf(">Paid by<"));
+    expect(html).toContain("max-width: 48ch");
+    expect(html).toContain("text-overflow: ellipsis");
+    expect(html).toContain("user-select: none");
+    expect(html).toContain(
+      '<span class="name"><span class="clip" aria-hidden="true">Paint</span><span class="full">Paint</span></span>',
+    );
+    expect(html).not.toContain('title="Paint"');
     expect(html.indexOf(">Overdracht<")).toBeLessThan(html.indexOf(">Amount<"));
+    expect(html).toContain("<th>Tags</th>");
+    expect(html).not.toContain("sort=tag");
     expect(html).toContain('sort=name&amp;order=asc');
     expect(html).toContain('aria-sort="none"');
     expect(html).not.toContain("NaN");
@@ -103,10 +115,10 @@ describe("expenses site", () => {
     expect(html).not.toContain('href="/categories"');
     expect(html).not.toContain('action="/reports"');
 
-    const filtered = await app.request("http://localhost/expenses?category=Keuken", { headers }, env());
+    const filtered = await app.request("http://localhost/expenses?person=Toby", { headers }, env());
     const filteredHtml = await filtered.text();
     expect(filteredHtml).toContain("Showing 2 of 3 expenses, €20.95.");
-    expect(filteredHtml).toContain("Category Keuken");
+    expect(filteredHtml).toContain("Paid by Toby");
     expect(filteredHtml).toContain("Paint");
     expect(filteredHtml).not.toContain("Seeds");
     expect(filteredHtml).not.toContain("NaN");
@@ -126,11 +138,11 @@ describe("expenses site", () => {
     const byAmountHtml = await byAmount.text();
     expect(byAmountHtml.indexOf("Brush")).toBeLessThan(byAmountHtml.indexOf("Seeds"));
     expect(byAmountHtml.indexOf("Seeds")).toBeLessThan(byAmountHtml.indexOf("Paint"));
-    const filteredSort = await app.request("http://localhost/expenses?category=Keuken&sort=name&order=asc", { headers }, env());
+    const filteredSort = await app.request("http://localhost/expenses?person=Toby&sort=name&order=asc", { headers }, env());
     const filteredSortHtml = await filteredSort.text();
     expect(filteredSortHtml.indexOf("Brush")).toBeLessThan(filteredSortHtml.indexOf("Paint"));
     expect(filteredSortHtml).not.toContain("Seeds");
-    expect(filteredSortHtml).toContain("category=Keuken");
+    expect(filteredSortHtml).toContain("person=Toby");
     expect(filteredSortHtml).toContain("order=desc");
     const ignored = await app.request("http://localhost/expenses?sort=id&order=sideways", { headers }, env());
     const ignoredHtml = await ignored.text();
@@ -143,13 +155,18 @@ describe("expenses site", () => {
 
     const reportsAll = await app.request("http://localhost/reports", { headers }, env());
     const reportsAllHtml = await reportsAll.text();
-    expect(reportsAllHtml).toContain('href="/expenses?category=Keuken"');
-    expect(reportsAllHtml).toContain('href="/expenses?category=Tuin"');
-    expect(reportsAllHtml).toContain("€20.95");
+    expect(reportsAllHtml).not.toContain("<h2>Category</h2>");
+    expect(reportsAllHtml).not.toContain("category=");
+    expect(reportsAllHtml).toContain("€25.95");
     expect(reportsAllHtml).toContain('class="control"');
     expect(reportsAllHtml).toContain("<title>Expenses</title>");
+    expect(reportsAllHtml).toContain("<h2>Year</h2>");
+    expect(reportsAllHtml).toContain("<h2>Tags</h2>");
+    expect(reportsAllHtml).toContain("No tagged expenses");
+    expect(reportsAllHtml).toContain("Tag totals overlap");
+    expect(reportsAllHtml).toContain('name="tag"');
 
-    const reports = await app.request("http://localhost/reports?category=Keuken", { headers }, env());
+    const reports = await app.request("http://localhost/reports?person=Toby", { headers }, env());
     const reportHtml = await reports.text();
     expect(reportHtml).toContain("<h2>Year</h2>");
     expect(reportHtml).toContain("€20.95");
@@ -158,21 +175,26 @@ describe("expenses site", () => {
     expect(reportHtml).toContain('action="/reports"');
     expect(reportHtml).toContain("Show these expenses");
     expect(reportHtml).toContain("from=2026-01-01");
-    expect(reportHtml).toContain("/expenses?category=Keuken");
+    expect(reportHtml).toContain("/expenses?person=Toby");
 
     expect((await app.request("http://localhost/expenses/new", { headers }, env())).status).toBe(403);
     expect((await app.request("http://localhost/admin", { headers }, env())).status).toBe(403);
     const denied = await app.request("http://localhost/expenses", {
       method: "POST",
       headers,
-      body: new URLSearchParams({ name: "Lamp", amount: "10.00", date: "2026-12-21", category: "Keuken", person: "Toby" }),
+      body: new URLSearchParams({ name: "Lamp", amount: "10.00", date: "2026-12-21", person: "Toby" }),
     }, env());
     expect(denied.status).toBe(403);
+    const tagDenied = await app.request("http://localhost/tags", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "kitchen" }),
+    }, env());
+    expect(tagDenied.status).toBe(403);
   });
 
   it("lets a writer add an expense from its own page", async () => {
     const ledger = memoryLedger();
-    await ledger.addCategory("Keuken");
     await ledger.addPerson("Fleur");
     const app = appFor(ledger);
     const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
@@ -195,7 +217,6 @@ describe("expenses site", () => {
         name: "Lamp",
         amount: "nope",
         date: "2026-12-21",
-        category: "Keuken",
         person: "Fleur",
       }),
     }, env());
@@ -211,7 +232,6 @@ describe("expenses site", () => {
         name: "Lamp",
         amount: "12,50",
         date: "2026-12-21",
-        category: "Keuken",
         person: "Fleur",
         settled: "yes",
       }),
@@ -222,20 +242,12 @@ describe("expenses site", () => {
     expect(rows).toMatchObject([{ name: "Lamp", amountCents: 1250, person: "Fleur", settled: true }]);
     expect(created.headers.get("cache-control")).toBe("private, no-store");
 
-    const addedCategory = await app.request("http://localhost/categories", {
+    const removedCategory = await app.request("http://localhost/categories", {
       method: "POST",
       headers,
       body: new URLSearchParams({ name: "Tuin" }),
     }, env());
-    expect(addedCategory.status).toBe(302);
-    expect(addedCategory.headers.get("location")).toBe("/admin?notice=category");
-    const duplicate = await app.request("http://localhost/categories", {
-      method: "POST",
-      headers,
-      body: new URLSearchParams({ name: "Keuken" }),
-    }, env());
-    expect(duplicate.status).toBe(400);
-    expect(await duplicate.text()).toContain("already exists");
+    expect(removedCategory.status).toBe(404);
     const addedPerson = await app.request("http://localhost/people", {
       method: "POST",
       headers,
@@ -245,23 +257,22 @@ describe("expenses site", () => {
     expect(addedPerson.headers.get("location")).toBe("/admin?notice=person");
     const admin = await app.request("http://localhost/admin", { headers }, env());
     const adminHtml = await admin.text();
-    expect(adminHtml).toContain("Add category");
+    expect(adminHtml).not.toContain("Add category");
+    expect(adminHtml).not.toContain('action="/categories"');
     expect(adminHtml).toContain("Add person");
-    expect(adminHtml).toContain('action="/categories"');
     expect(adminHtml).toContain('action="/people"');
   });
 
   it("lets a writer correct and delete an expense", async () => {
     const ledger = memoryLedger();
-    await ledger.addCategory("Keuken");
     await ledger.addPerson("Toby");
     const saved = await ledger.addExpense({
       spentOn: "2026-01-06",
       name: "Paint",
       amountCents: 1995,
-      category: "Keuken",
       person: "Toby",
       settled: true,
+      tags: [],
     });
     const app = appFor(ledger);
     const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
@@ -270,8 +281,27 @@ describe("expenses site", () => {
     expect(denied.status).toBe(403);
     const named = await app.request("http://localhost/expenses", { headers }, env());
     const namedHtml = await named.text();
-    expect(namedHtml).toContain(`<a href="/expenses/${saved.id}">Paint</a>`);
+    expect(namedHtml).toContain(
+      `<a class="name" href="/expenses/${saved.id}"><span class="clip" aria-hidden="true">Paint</span><span class="full">Paint</span></a>`,
+    );
+    expect(namedHtml).not.toContain('title="Paint"');
     expect(namedHtml).not.toContain(">Edit<");
+    const longName = "Quarterly garden supplies for the north border beds";
+    expect(longName.length).toBeGreaterThan(48);
+    await ledger.addExpense({
+      spentOn: "2026-03-01",
+      name: longName,
+      amountCents: 100,
+      person: "Toby",
+      settled: true,
+      tags: [],
+    });
+    const longPage = await app.request("http://localhost/expenses", { headers }, env());
+    const longHtml = await longPage.text();
+    expect(longHtml).toContain(`title="${longName}"`);
+    expect(longHtml).toContain(`<span class="full">${longName}</span>`);
+    expect(longHtml).not.toContain("…");
+    expect(longHtml).not.toContain(`${longName.slice(0, 48)}...`);
     const edit = await app.request(`http://localhost/expenses/${saved.id}`, { headers }, env());
     expect(edit.status).toBe(200);
     const editHtml = await edit.text();
@@ -288,7 +318,6 @@ describe("expenses site", () => {
         name: "Lamp",
         amount: "10.00",
         date: "2026-12-21",
-        category: "Keuken",
         person: "Toby",
       }),
     }, env());
@@ -306,6 +335,144 @@ describe("expenses site", () => {
     expect(removed.status).toBe(302);
     expect(removed.headers.get("location")).toBe("/expenses?notice=deleted");
     expect(await ledger.getExpense(saved.id)).toBeNull();
+  });
+
+  it("lets a writer attach kebab-case tags and filter by all of them", async () => {
+    const ledger = memoryLedger();
+    await ledger.addPerson("Toby");
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
+
+    const rejected = await app.request("http://localhost/tags", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "Kitchen" }),
+    }, env());
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).toContain("lowercase kebab-case");
+    expect(await ledger.listTags()).toEqual([]);
+
+    const kitchen = await app.request("http://localhost/tags", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "kitchen" }),
+    }, env());
+    expect(kitchen.status).toBe(302);
+    expect(kitchen.headers.get("location")).toBe("/admin?notice=tag");
+    const roof = await app.request("http://localhost/tags", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "roof-repair" }),
+    }, env());
+    expect(roof.status).toBe(302);
+    const duplicate = await app.request("http://localhost/tags", {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ name: "kitchen" }),
+    }, env());
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.text()).toContain("already exists");
+
+    const admin = await app.request("http://localhost/admin?notice=tag", { headers }, env());
+    const adminHtml = await admin.text();
+    expect(adminHtml).toContain("Tag added.");
+    expect(adminHtml).toContain("Add tag");
+    expect(adminHtml).toContain('action="/tags"');
+    expect(adminHtml).toContain("kitchen");
+    expect(adminHtml).toContain("roof-repair");
+
+    const badTag = new URLSearchParams({
+      name: "Nope",
+      amount: "1.00",
+      date: "2026-12-21",
+      person: "Toby",
+    });
+    badTag.append("tag", "Kitchen");
+    const badExpense = await app.request("http://localhost/expenses", { method: "POST", headers, body: badTag }, env());
+    expect(badExpense.status).toBe(400);
+    expect(await badExpense.text()).toContain("lowercase kebab-case");
+    expect(await ledger.listExpenses({ limit: 10, offset: 0 })).toEqual([]);
+
+    const form = new URLSearchParams({
+      name: "Lamp",
+      amount: "10.00",
+      date: "2026-12-21",
+      person: "Toby",
+      settled: "yes",
+    });
+    form.append("tag", "roof-repair");
+    form.append("tag", "kitchen");
+    const created = await app.request("http://localhost/expenses", { method: "POST", headers, body: form }, env());
+    expect(created.status).toBe(302);
+    const rows = await ledger.listExpenses({ limit: 10, offset: 0 });
+    expect(rows).toMatchObject([{ name: "Lamp", tags: ["kitchen", "roof-repair"] }]);
+
+    const paint = new URLSearchParams({
+      name: "Brush",
+      amount: "2.50",
+      date: "2026-12-20",
+      person: "Toby",
+      settled: "yes",
+    });
+    paint.append("tag", "kitchen");
+    expect((await app.request("http://localhost/expenses", { method: "POST", headers, body: paint }, env())).status).toBe(302);
+
+    const list = await app.request("http://localhost/expenses", { headers }, env());
+    const listHtml = await list.text();
+    expect(listHtml).toContain('href="/expenses?tag=kitchen"');
+    expect(listHtml).toContain('href="/expenses?tag=roof-repair"');
+    expect(listHtml).not.toContain(">Category<");
+    expect(listHtml.indexOf(">Name<")).toBeLessThan(listHtml.indexOf(">Tags<"));
+    expect(listHtml.indexOf(">Tags<")).toBeLessThan(listHtml.indexOf(">Paid by<"));
+
+    const both = await app.request("http://localhost/expenses?tag=roof-repair&tag=kitchen", { headers }, env());
+    const bothHtml = await both.text();
+    expect(bothHtml).toContain("Lamp");
+    expect(bothHtml).not.toContain("Brush");
+    expect(bothHtml).toContain("Tag kitchen");
+    expect(bothHtml).toContain("Tag roof-repair");
+
+    const reports = await app.request("http://localhost/reports", { headers }, env());
+    const reportHtml = await reports.text();
+    expect(reportHtml).toContain("Tag totals overlap");
+    expect(reportHtml).toContain("€12.50");
+    expect(reportHtml).not.toContain("€22.50");
+    expect(reportHtml).toContain('href="/expenses?tag=kitchen"');
+
+    const saved = rows[0];
+    const edit = await app.request(`http://localhost/expenses/${saved.id}`, { headers }, env());
+    const editHtml = await edit.text();
+    expect(editHtml).toContain('value="kitchen" checked');
+    expect(editHtml).toContain('value="roof-repair" checked');
+
+    const replaced = new URLSearchParams({
+      name: "Lamp",
+      amount: "10.00",
+      date: "2026-12-21",
+      person: "Toby",
+      settled: "yes",
+    });
+    replaced.append("tag", "kitchen");
+    expect((await app.request(`http://localhost/expenses/${saved.id}`, {
+      method: "POST",
+      headers,
+      body: replaced,
+    }, env())).status).toBe(302);
+    expect(await ledger.getExpense(saved.id)).toMatchObject({ tags: ["kitchen"] });
+
+    const cleared = new URLSearchParams({
+      name: "Lamp",
+      amount: "10.00",
+      date: "2026-12-21",
+      person: "Toby",
+      settled: "yes",
+    });
+    expect((await app.request(`http://localhost/expenses/${saved.id}`, {
+      method: "POST",
+      headers,
+      body: cleared,
+    }, env())).status).toBe(302);
+    expect(await ledger.getExpense(saved.id)).toMatchObject({ tags: [] });
   });
 
   it("404s an expense id that is not a positive integer", async () => {

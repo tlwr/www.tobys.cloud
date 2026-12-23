@@ -11,7 +11,7 @@ import { Hono, type Context } from "hono";
 import { csrf } from "hono/csrf";
 import { d1Ledger } from "./d1";
 import type { Env } from "./env";
-import { cleanExpenseName, cleanLabel, parseAmount, parseDate } from "./fields";
+import { TAGS_ERROR, TAG_ERROR, cleanExpenseName, cleanLabel, parseAmount, parseDate, parseTag } from "./fields";
 import { applySecurityHeaders } from "./headers";
 import {
   adminHtml,
@@ -37,12 +37,11 @@ const NOTICES: Record<string, string> = {
   added: "Expense added.",
   saved: "Expense saved.",
   deleted: "Expense deleted.",
-  category: "Category added.",
   person: "Person added.",
+  tag: "Tag added.",
 };
 
-const EXPENSE_ERROR =
-  "Date, name, amount, category, and person are required. Amount is euros, such as 1234.50.";
+const EXPENSE_ERROR = "Date, name, amount, and person are required. Amount is euros, such as 1234.50.";
 
 const LIST_LIMIT = 500;
 
@@ -68,34 +67,80 @@ function blankExpense(): ExpenseDraft {
     name: "",
     amountCents: 0,
     amountText: "",
-    category: "",
     person: "",
     settled: true,
+    tags: [],
   };
 }
 
-function postedExpense(body: Record<string, string>): { draft: ExpenseDraft; expense: ExpenseInput | null } {
-  const spentOn = parseDate(body.date ?? "");
-  const name = cleanExpenseName(body.name ?? "");
-  const amountCents = parseAmount(body.amount ?? "");
-  const category = cleanLabel(body.category ?? "") ?? "";
-  const person = cleanLabel(body.person ?? "") ?? "";
-  const settled = body.settled === "yes";
+type FormValue = string | string[];
+
+function field(body: Record<string, FormValue>, key: string): string {
+  const value = body[key];
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.find((item) => typeof item === "string") ?? "";
+  }
+  return "";
+}
+
+function fieldAll(body: Record<string, FormValue>, key: string): string[] {
+  const value = body[key];
+  if (typeof value === "string") {
+    return [value];
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string");
+  }
+  return [];
+}
+
+function postedTags(rawTags: string[]): { tags: string[]; error: string } {
+  const tags: string[] = [];
+  for (const raw of rawTags) {
+    const tag = parseTag(raw);
+    if (!tag) {
+      return { tags, error: TAGS_ERROR };
+    }
+    if (!tags.includes(tag)) {
+      tags.push(tag);
+    }
+  }
+  tags.sort((a, b) => a.localeCompare(b));
+  return { tags, error: "" };
+}
+
+function postedExpense(body: Record<string, FormValue>): { draft: ExpenseDraft; expense: ExpenseInput | null; error: string } {
+  const date = field(body, "date");
+  const rawName = field(body, "name");
+  const amountText = field(body, "amount");
+  const spentOn = parseDate(date);
+  const name = cleanExpenseName(rawName);
+  const amountCents = parseAmount(amountText);
+  const person = cleanLabel(field(body, "person")) ?? "";
+  const settled = field(body, "settled") === "yes";
+  const parsedTags = postedTags(fieldAll(body, "tag"));
   const draft: ExpenseDraft = {
-    spentOn: spentOn ?? body.date ?? "",
-    name: name ?? (body.name ?? "").trim(),
+    spentOn: spentOn ?? date,
+    name: name ?? rawName.trim(),
     amountCents: amountCents ?? 0,
-    amountText: body.amount ?? "",
-    category,
+    amountText,
     person,
     settled,
+    tags: parsedTags.tags,
   };
-  if (!spentOn || !name || amountCents === null || !category || !person) {
-    return { draft, expense: null };
+  if (!spentOn || !name || amountCents === null || !person) {
+    return { draft, expense: null, error: EXPENSE_ERROR };
+  }
+  if (parsedTags.error) {
+    return { draft, expense: null, error: parsedTags.error };
   }
   return {
     draft,
-    expense: { spentOn, name, amountCents, category, person, settled },
+    expense: { spentOn, name, amountCents, person, settled, tags: parsedTags.tags },
+    error: "",
   };
 }
 
@@ -168,12 +213,12 @@ export function createApp(resolve: (env: Env) => Ledger) {
       return gate;
     }
     const ledger = resolve(c.env);
-    const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
+    const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
     return c.html(
       newExpenseHtml({
         email: gate.email,
-        categories,
         people,
+        tags,
         draft: blankExpense(),
         alert: "",
       }),
@@ -214,9 +259,9 @@ export function createApp(resolve: (env: Env) => Ledger) {
       return gate;
     }
     const ledger = resolve(c.env);
-    const { draft, expense } = postedExpense(await formBody(c));
+    const { draft, expense, error } = postedExpense(await expenseForm(c));
     if (!expense) {
-      return renderNew(c, ledger, gate.email, EXPENSE_ERROR, draft);
+      return renderNew(c, ledger, gate.email, error, draft);
     }
     try {
       await ledger.addExpense(expense);
@@ -233,37 +278,18 @@ export function createApp(resolve: (env: Env) => Ledger) {
       return gate;
     }
     const ledger = resolve(c.env);
-    const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
+    const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
     return c.html(
       adminHtml({
         email: gate.email,
-        categories,
         people,
-        categoryName: "",
+        tags,
         personName: "",
+        tagName: "",
         notice: noticeOf(c),
         alert: "",
       }),
     );
-  });
-
-  app.post("/categories", async (c) => {
-    const gate = await writer(c);
-    if (gate instanceof Response) {
-      return gate;
-    }
-    const ledger = resolve(c.env);
-    const name = cleanLabel((await formBody(c)).name ?? "") ?? "";
-    if (!name) {
-      return renderAdmin(c, ledger, gate.email, "Category name is required.", "", "");
-    }
-    try {
-      await ledger.addCategory(name);
-    } catch (error) {
-      const message = error instanceof LedgerError ? error.message : "Could not add that category.";
-      return renderAdmin(c, ledger, gate.email, message, name, "");
-    }
-    return c.redirect("/admin?notice=category");
   });
 
   app.post("/people", async (c) => {
@@ -274,15 +300,35 @@ export function createApp(resolve: (env: Env) => Ledger) {
     const ledger = resolve(c.env);
     const name = cleanLabel((await formBody(c)).name ?? "") ?? "";
     if (!name) {
-      return renderAdmin(c, ledger, gate.email, "Person name is required.", "", "");
+      return renderAdmin(c, ledger, gate.email, "Person name is required.", name, "");
     }
     try {
       await ledger.addPerson(name);
     } catch (error) {
       const message = error instanceof LedgerError ? error.message : "Could not add that person.";
-      return renderAdmin(c, ledger, gate.email, message, "", name);
+      return renderAdmin(c, ledger, gate.email, message, name, "");
     }
     return c.redirect("/admin?notice=person");
+  });
+
+  app.post("/tags", async (c) => {
+    const gate = await writer(c);
+    if (gate instanceof Response) {
+      return gate;
+    }
+    const ledger = resolve(c.env);
+    const raw = ((await formBody(c)).name ?? "").trim();
+    const name = parseTag(raw);
+    if (!name) {
+      return renderAdmin(c, ledger, gate.email, TAG_ERROR, "", raw);
+    }
+    try {
+      await ledger.addTag(name);
+    } catch (error) {
+      const message = error instanceof LedgerError ? error.message : "Could not add that tag.";
+      return renderAdmin(c, ledger, gate.email, message, "", name);
+    }
+    return c.redirect("/admin?notice=tag");
   });
 
   app.get("/categories", (c) => c.redirect("/reports"));
@@ -291,20 +337,20 @@ export function createApp(resolve: (env: Env) => Ledger) {
     const who = await viewer(c);
     const ledger = resolve(c.env);
     const { raw, filter } = queryFilter(c);
-    const [categories, people, years, byCategory] = await Promise.all([
-      ledger.listCategories(),
+    const [people, tags, years, byTag] = await Promise.all([
       ledger.listPeople(),
+      ledger.listTags(),
       ledger.summarize("year", filter),
-      ledger.summarize("category", filter),
+      ledger.summarize("tag", filter),
     ]);
     return c.html(
       reportsHtml({
         email: who.email,
         write: who.write,
-        categories,
         people,
+        tags,
         years,
-        byCategory,
+        byTag,
         filter: raw,
       }),
     );
@@ -324,8 +370,8 @@ export function createApp(resolve: (env: Env) => Ledger) {
     if (!expense) {
       return c.text("Not found", 404);
     }
-    const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
-    return c.html(editHtml({ email: gate.email, expense, categories, people, alert: "" }));
+    const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
+    return c.html(editHtml({ email: gate.email, expense, people, tags, alert: "" }));
   });
 
   app.post("/expenses/:id", async (c) => {
@@ -342,16 +388,16 @@ export function createApp(resolve: (env: Env) => Ledger) {
     if (!existing) {
       return c.text("Not found", 404);
     }
-    const { draft, expense } = postedExpense(await formBody(c));
+    const { draft, expense, error } = postedExpense(await expenseForm(c));
     if (!expense) {
-      const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
+      const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
       return c.html(
         editHtml({
           email: gate.email,
           expense: { ...existing, ...draft, id: expenseId },
-          categories,
           people,
-          alert: EXPENSE_ERROR,
+          tags,
+          alert: error,
         }),
         400,
       );
@@ -360,13 +406,13 @@ export function createApp(resolve: (env: Env) => Ledger) {
       await ledger.updateExpense(expenseId, expense);
     } catch (error) {
       const message = error instanceof LedgerError ? error.message : "Could not save that expense.";
-      const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
+      const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
       return c.html(
         editHtml({
           email: gate.email,
           expense: { ...existing, ...expense, id: expenseId },
-          categories,
           people,
+          tags,
           alert: message,
         }),
         400,
@@ -422,23 +468,49 @@ function querySort(c: AppContext): ExpenseSort | undefined {
 function queryFilter(c: AppContext): { raw: WebFilter; filter: ExpenseFilter; active: boolean } {
   const from = parseDate(c.req.query("from") ?? "") ?? "";
   const to = parseDate(c.req.query("to") ?? "") ?? "";
-  const category = c.req.query("category") ?? "";
   const person = c.req.query("person") ?? "";
-  const raw = { from, to, category, person };
+  const tags = queryTags(c.req.queries("tag") ?? []);
+  const raw = { from, to, person, tags };
   return {
     raw,
     filter: {
       from: from || undefined,
       to: to || undefined,
-      category: category || undefined,
       person: person || undefined,
+      tags: tags.length > 0 ? tags : undefined,
     },
-    active: Boolean(from || to || category || person),
+    active: Boolean(from || to || person || tags.length > 0),
   };
+}
+
+function queryTags(values: string[]): string[] {
+  const tags: string[] = [];
+  for (const value of values) {
+    const tag = parseTag(value);
+    if (tag && !tags.includes(tag)) {
+      tags.push(tag);
+    }
+  }
+  tags.sort((a, b) => a.localeCompare(b));
+  return tags;
 }
 
 function totalCount(rows: SummaryRow[]): number {
   return rows.reduce((sum, row) => sum + row.count, 0);
+}
+
+async function expenseForm(c: AppContext): Promise<Record<string, FormValue>> {
+  const body = await c.req.parseBody({ all: true });
+  const out: Record<string, FormValue> = {};
+  for (const [key, value] of Object.entries(body)) {
+    const strings = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string");
+    if (strings.length === 1) {
+      out[key] = strings[0];
+    } else if (strings.length > 1) {
+      out[key] = strings;
+    }
+  }
+  return out;
 }
 
 async function formBody(c: { req: { parseBody: () => Promise<Record<string, unknown>> } }): Promise<Record<string, string>> {
@@ -459,8 +531,8 @@ async function renderNew(
   alert: string,
   draft: ExpenseDraft,
 ): Promise<Response> {
-  const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
-  return c.html(newExpenseHtml({ email, categories, people, draft, alert }), 400);
+  const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
+  return c.html(newExpenseHtml({ email, people, tags, draft, alert }), 400);
 }
 
 async function renderAdmin(
@@ -468,17 +540,17 @@ async function renderAdmin(
   ledger: Ledger,
   email: string,
   alert: string,
-  categoryName: string,
   personName: string,
+  tagName: string,
 ): Promise<Response> {
-  const [categories, people] = await Promise.all([ledger.listCategories(), ledger.listPeople()]);
+  const [people, tags] = await Promise.all([ledger.listPeople(), ledger.listTags()]);
   return c.html(
     adminHtml({
       email,
-      categories,
       people,
-      categoryName,
+      tags,
       personName,
+      tagName,
       notice: "",
       alert,
     }),

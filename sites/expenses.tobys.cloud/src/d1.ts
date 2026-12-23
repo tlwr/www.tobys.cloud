@@ -1,5 +1,7 @@
+import { TAG_ERROR, parseTag } from "./fields";
 import {
   LedgerError,
+  normalizeTags,
   type ExpenseFilter,
   type ExpenseInput,
   type ExpenseRow,
@@ -29,10 +31,18 @@ type ExpenseRecord = {
   spent_on: string;
   name: string;
   amount_cents: number;
-  category: string;
   person: string;
   settled: number;
+  tags: string | null;
 };
+
+/** group_concat of kebab-case names. D1 allows 100 bound parameters, so this is not an IN list of expense ids. */
+export function tagsFromGroup(value: unknown): string[] {
+  if (typeof value !== "string" || value.length === 0) {
+    return [];
+  }
+  return normalizeTags(value.split(","));
+}
 
 function rowOf(record: ExpenseRecord): ExpenseRow {
   return {
@@ -40,17 +50,22 @@ function rowOf(record: ExpenseRecord): ExpenseRow {
     spentOn: record.spent_on,
     name: record.name,
     amountCents: record.amount_cents,
-    category: record.category,
     person: record.person,
     settled: record.settled === 1,
+    tags: tagsFromGroup(record.tags),
   };
 }
 
 const EXPENSE_SELECT = `
   SELECT e.id, e.spent_on, e.name, e.amount_cents, e.settled,
-         c.name AS category, p.name AS person
+         p.name AS person,
+         (
+           SELECT group_concat(t.name, ',')
+           FROM expense_tags et
+           JOIN tags t ON t.id = et.tag_id
+           WHERE et.expense_id = e.id
+         ) AS tags
   FROM expenses e
-  JOIN categories c ON c.id = e.category_id
   JOIN people p ON p.id = e.person_id
 `;
 
@@ -64,8 +79,6 @@ function orderBy(sort: ExpenseSort | undefined): string {
       return `e.spent_on ${dir}, e.id ${dir}`;
     case "name":
       return `e.name COLLATE NOCASE ${dir}, e.id ${dir}`;
-    case "category":
-      return `c.name COLLATE NOCASE ${dir}, e.id ${dir}`;
     case "person":
       return `p.name COLLATE NOCASE ${dir}, e.id ${dir}`;
     case "settled":
@@ -75,59 +88,110 @@ function orderBy(sort: ExpenseSort | undefined): string {
   }
 }
 
-function where(filter: ExpenseFilter): { sql: string; binds: (string | null)[] } {
-  return {
-    sql: `
+function where(filter: ExpenseFilter): { sql: string; binds: (string | number | null)[] } {
+  const binds: (string | number | null)[] = [filter.from ?? null, filter.to ?? null, filter.person ?? null];
+  let sql = `
       (?1 IS NULL OR e.spent_on >= ?1)
       AND (?2 IS NULL OR e.spent_on <= ?2)
-      AND (?3 IS NULL OR c.name = ?3 COLLATE NOCASE)
-      AND (?4 IS NULL OR p.name = ?4 COLLATE NOCASE)
-    `,
-    binds: [filter.from ?? null, filter.to ?? null, filter.category ?? null, filter.person ?? null],
-  };
+      AND (?3 IS NULL OR p.name = ?3 COLLATE NOCASE)
+    `;
+  const tags = normalizeTags(filter.tags);
+  if (tags.length > 0) {
+    let next = binds.length + 1;
+    const placeholders = tags.map(() => {
+      const placeholder = `?${next}`;
+      next += 1;
+      return placeholder;
+    });
+    const count = `?${next}`;
+    sql += `
+      AND (
+        SELECT COUNT(DISTINCT t.name)
+        FROM expense_tags et
+        JOIN tags t ON t.id = et.tag_id
+        WHERE et.expense_id = e.id AND t.name IN (${placeholders.join(", ")})
+      ) = ${count}
+    `;
+    binds.push(...tags, tags.length);
+  }
+  return { sql, binds };
+}
+
+function summarySql(by: SummaryBy, whereSql: string): string {
+  if (by === "tag") {
+    return `
+      SELECT t.name AS key, COUNT(*) AS count, SUM(e.amount_cents) AS amount_cents
+      FROM expenses e
+      JOIN people p ON p.id = e.person_id
+      JOIN expense_tags et ON et.expense_id = e.id
+      JOIN tags t ON t.id = et.tag_id
+      WHERE ${whereSql}
+      GROUP BY t.name
+      ORDER BY amount_cents DESC, key
+    `;
+  }
+  const key = by === "year" ? "substr(e.spent_on, 1, 4)" : "p.name";
+  return `
+    SELECT ${key} AS key, COUNT(*) AS count, SUM(e.amount_cents) AS amount_cents
+    FROM expenses e
+    JOIN people p ON p.id = e.person_id
+    WHERE ${whereSql}
+    GROUP BY key
+    ORDER BY key
+  `;
 }
 
 export function d1Ledger(db: D1Database): Ledger {
-  async function findNamed(table: "people" | "categories", name: string): Promise<Named | null> {
-    return db
-      .prepare(`SELECT id, name FROM ${table} WHERE name = ?1 COLLATE NOCASE`)
-      .bind(name)
-      .first<Named>();
+  async function findPerson(name: string): Promise<Named | null> {
+    return db.prepare("SELECT id, name FROM people WHERE name = ?1 COLLATE NOCASE").bind(name).first<Named>();
   }
 
-  async function resolveIds(input: ExpenseInput): Promise<{ categoryId: number; personId: number; input: ExpenseInput }> {
-    const category = await findNamed("categories", input.category);
-    if (!category) {
-      throw new LedgerError("missing_category", `Unknown category "${input.category}".`);
+  async function findTag(name: string): Promise<Named | null> {
+    return db.prepare("SELECT id, name FROM tags WHERE name = ?1").bind(name).first<Named>();
+  }
+
+  async function resolveTags(names: readonly string[] | undefined): Promise<{ ids: number[]; names: string[] }> {
+    const wanted = normalizeTags(names);
+    const ids: number[] = [];
+    const resolved: string[] = [];
+    for (const name of wanted) {
+      const tagName = parseTag(name);
+      if (!tagName) {
+        throw new LedgerError("invalid_tag", TAG_ERROR);
+      }
+      const tag = await findTag(tagName);
+      if (!tag) {
+        throw new LedgerError("missing_tag", `Unknown tag "${tagName}".`);
+      }
+      ids.push(tag.id);
+      resolved.push(tag.name);
     }
-    const person = await findNamed("people", input.person);
+    return { ids, names: resolved };
+  }
+
+  async function resolveIds(
+    input: ExpenseInput,
+  ): Promise<{ personId: number; tagIds: number[]; input: ExpenseInput }> {
+    const person = await findPerson(input.person);
     if (!person) {
       throw new LedgerError("missing_person", `Unknown person "${input.person}".`);
     }
+    const tags = await resolveTags(input.tags);
     return {
-      categoryId: category.id,
       personId: person.id,
-      input: { ...input, category: category.name, person: person.name },
+      tagIds: tags.ids,
+      input: { ...input, person: person.name, tags: tags.names },
     };
   }
 
-  async function insertExpense(input: ExpenseInput): Promise<number> {
-    const resolved = await resolveIds(input);
-    const result = await db
-      .prepare(
-        `INSERT INTO expenses (spent_on, name, amount_cents, category_id, person_id, settled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-      )
-      .bind(
-        resolved.input.spentOn,
-        resolved.input.name,
-        resolved.input.amountCents,
-        resolved.categoryId,
-        resolved.personId,
-        resolved.input.settled ? 1 : 0,
-      )
-      .run();
-    return result.meta.last_row_id;
+  function tagWrites(expenseId: number, tagIds: number[]): D1PreparedStatement[] {
+    const statements = [db.prepare("DELETE FROM expense_tags WHERE expense_id = ?1").bind(expenseId)];
+    for (const tagId of tagIds) {
+      statements.push(
+        db.prepare("INSERT INTO expense_tags (expense_id, tag_id) VALUES (?1, ?2)").bind(expenseId, tagId),
+      );
+    }
+    return statements;
   }
 
   return {
@@ -135,36 +199,53 @@ export function d1Ledger(db: D1Database): Ledger {
       const listed = await db.prepare("SELECT id, name FROM people ORDER BY name COLLATE NOCASE").all<Named>();
       return listed.results;
     },
-    async listCategories() {
-      const listed = await db
-        .prepare("SELECT id, name FROM categories ORDER BY name COLLATE NOCASE")
-        .all<Named>();
+    async listTags() {
+      const listed = await db.prepare("SELECT id, name FROM tags ORDER BY name").all<Named>();
       return listed.results;
     },
     async addPerson(name) {
-      if (await findNamed("people", name)) {
+      if (await findPerson(name)) {
         throw new LedgerError("duplicate", "Person already exists.");
       }
       await db.prepare("INSERT INTO people (name) VALUES (?1)").bind(name).run();
-      const created = await findNamed("people", name);
+      const created = await findPerson(name);
       if (!created) {
         throw new LedgerError("not_found", "Person was not saved.");
       }
       return created;
     },
-    async addCategory(name) {
-      if (await findNamed("categories", name)) {
-        throw new LedgerError("duplicate", "Category already exists.");
+    async addTag(name) {
+      const tagName = parseTag(name);
+      if (!tagName) {
+        throw new LedgerError("invalid_tag", TAG_ERROR);
       }
-      await db.prepare("INSERT INTO categories (name) VALUES (?1)").bind(name).run();
-      const created = await findNamed("categories", name);
+      if (await findTag(tagName)) {
+        throw new LedgerError("duplicate", "Tag already exists.");
+      }
+      await db.prepare("INSERT INTO tags (name) VALUES (?1)").bind(tagName).run();
+      const created = await findTag(tagName);
       if (!created) {
-        throw new LedgerError("not_found", "Category was not saved.");
+        throw new LedgerError("not_found", "Tag was not saved.");
       }
       return created;
     },
     async addExpense(input) {
-      const id = await insertExpense(input);
+      const resolved = await resolveIds(input);
+      const inserted = await db
+        .prepare(
+          `INSERT INTO expenses (spent_on, name, amount_cents, person_id, settled)
+           VALUES (?1, ?2, ?3, ?4, ?5)`,
+        )
+        .bind(
+          resolved.input.spentOn,
+          resolved.input.name,
+          resolved.input.amountCents,
+          resolved.personId,
+          resolved.input.settled ? 1 : 0,
+        )
+        .run();
+      const id = inserted.meta.last_row_id;
+      await db.batch(tagWrites(id, resolved.tagIds));
       const saved = await this.getExpense(id);
       if (!saved) {
         throw new LedgerError("not_found", "Expense was not saved.");
@@ -177,22 +258,23 @@ export function d1Ledger(db: D1Database): Ledger {
         throw new LedgerError("not_found", "Expense not found.");
       }
       const resolved = await resolveIds(input);
-      await db
-        .prepare(
-          `UPDATE expenses
-           SET spent_on = ?1, name = ?2, amount_cents = ?3, category_id = ?4, person_id = ?5, settled = ?6
-           WHERE id = ?7`,
-        )
-        .bind(
-          resolved.input.spentOn,
-          resolved.input.name,
-          resolved.input.amountCents,
-          resolved.categoryId,
-          resolved.personId,
-          resolved.input.settled ? 1 : 0,
-          id,
-        )
-        .run();
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE expenses
+             SET spent_on = ?1, name = ?2, amount_cents = ?3, person_id = ?4, settled = ?5
+             WHERE id = ?6`,
+          )
+          .bind(
+            resolved.input.spentOn,
+            resolved.input.name,
+            resolved.input.amountCents,
+            resolved.personId,
+            resolved.input.settled ? 1 : 0,
+            id,
+          ),
+        ...tagWrites(id, resolved.tagIds),
+      ]);
       const saved = await this.getExpense(id);
       if (!saved) {
         throw new LedgerError("not_found", "Expense not found.");
@@ -200,8 +282,11 @@ export function d1Ledger(db: D1Database): Ledger {
       return saved;
     },
     async deleteExpense(id) {
-      const result = await db.prepare("DELETE FROM expenses WHERE id = ?1").bind(id).run();
-      if ((result.meta.changes ?? 0) === 0) {
+      const deleted = await db.batch([
+        db.prepare("DELETE FROM expense_tags WHERE expense_id = ?1").bind(id),
+        db.prepare("DELETE FROM expenses WHERE id = ?1").bind(id),
+      ]);
+      if ((deleted[1]?.meta.changes ?? 0) === 0) {
         throw new LedgerError("not_found", "Expense not found.");
       }
     },
@@ -214,32 +299,23 @@ export function d1Ledger(db: D1Database): Ledger {
     },
     async listExpenses(filter: ListFilter) {
       const clause = where(filter);
+      const limit = clause.binds.length + 1;
+      const offset = clause.binds.length + 2;
       const listed = await db
         .prepare(
           `${EXPENSE_SELECT}
            WHERE ${clause.sql}
            ORDER BY ${orderBy(filter.sort)}
-           LIMIT ?5 OFFSET ?6`,
+           LIMIT ?${limit} OFFSET ?${offset}`,
         )
         .bind(...clause.binds, filter.limit, filter.offset)
         .all<ExpenseRecord>();
       return listed.results.map(rowOf);
     },
     async summarize(by: SummaryBy, filter: ExpenseFilter) {
-      const key =
-        by === "year" ? "substr(e.spent_on, 1, 4)" : by === "category" ? "c.name" : "p.name";
-      const order = by === "category" ? "amount_cents DESC, key" : "key";
       const clause = where(filter);
       const listed = await db
-        .prepare(
-          `SELECT ${key} AS key, COUNT(*) AS count, SUM(e.amount_cents) AS amount_cents
-           FROM expenses e
-           JOIN categories c ON c.id = e.category_id
-           JOIN people p ON p.id = e.person_id
-           WHERE ${clause.sql}
-           GROUP BY key
-           ORDER BY ${order}`,
-        )
+        .prepare(summarySql(by, clause.sql))
         .bind(...clause.binds)
         .all<SummaryRecord>();
       return listed.results.map(toSummaryRow);

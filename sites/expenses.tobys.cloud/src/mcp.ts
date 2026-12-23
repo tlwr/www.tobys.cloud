@@ -1,5 +1,5 @@
-import { cleanExpenseName, cleanLabel, formatAmountInput, parseAmount, parseDate, parseSettled } from "./fields";
-import { LedgerError, type ExpenseRow, type Ledger, type SummaryBy } from "./ledger";
+import { TAGS_ERROR, TAG_ERROR, cleanExpenseName, cleanLabel, formatAmountInput, parseAmount, parseDate, parseSettled, parseTag } from "./fields";
+import { LedgerError, type ExpenseFilter, type ExpenseRow, type Ledger, type SummaryBy } from "./ledger";
 
 export const MCP_RESOURCE = "https://expenses.tobys.cloud/mcp";
 
@@ -15,23 +15,32 @@ const INSTRUCTIONS = [
   "This is the house expense ledger, in euros.",
   "Dates are the day a row was logged, not necessarily the day it was paid.",
   "amount is a euro string such as 1234.50. 1.234,50 is also accepted.",
-  "category and person must already exist. Use list_categories and list_people, then add_category or add_person.",
+  "person must already exist. Use list_people, then add_person.",
+  "Tags are optional. A tag must already exist and be lowercase kebab-case. Use list_tags, then add_tag. add_expense and update_expense do not create tags.",
+  "Sending tags on update_expense replaces the whole set. An empty array clears the tags. Omitting tags leaves them unchanged.",
+  "list_expenses and summarize_expenses accept tags. Every listed tag must match.",
+  "summarize_expenses by tag counts an expense under each of its tags, so those totals overlap and are not a sum of the ledger.",
   "settled is the overdracht flag and defaults to true.",
-  "update_expense changes only the fields you send. Send id and category to recategorize a row.",
-  "add_expense, update_expense, add_category, and add_person need the expenses:write scope. Reading needs expenses.",
+  "update_expense changes only the fields you send.",
+  "add_expense, update_expense, add_person, and add_tag need the expenses:write scope. Reading needs expenses.",
 ].join(" ");
 
 const READ_TOOLS = [
   {
     name: "list_expenses",
-    description: "List expenses, newest first. Filter with from, to (YYYY-MM-DD), category, and person.",
+    description:
+      "List expenses, newest first. Filter with from, to (YYYY-MM-DD), person, and tags. Every tag must match.",
     inputSchema: {
       type: "object",
       properties: {
         from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
         to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
-        category: { type: "string" },
         person: { type: "string", description: "Who paid." },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Existing lowercase kebab-case tags. Every tag must match.",
+        },
         limit: { type: "number", description: "1 to 100. Default 50." },
         offset: { type: "number" },
       },
@@ -41,13 +50,20 @@ const READ_TOOLS = [
   },
   {
     name: "summarize_expenses",
-    description: "Totals grouped by year, category, or person.",
+    description:
+      "Totals grouped by year, person, or tag. Tag totals overlap: an expense with two tags is counted in each, so they are not a sum of the ledger.",
     inputSchema: {
       type: "object",
       properties: {
-        by: { type: "string", enum: ["year", "category", "person"] },
+        by: { type: "string", enum: ["year", "person", "tag"] },
         from: { type: "string" },
         to: { type: "string" },
+        person: { type: "string" },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Every tag must match. Names are lowercase kebab-case.",
+        },
       },
       required: ["by"],
       additionalProperties: false,
@@ -66,34 +82,38 @@ const READ_TOOLS = [
     annotations: { readOnlyHint: true, title: "Get expense" },
   },
   {
-    name: "list_categories",
-    description: "List categories a new expense can use.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true, title: "List categories" },
-  },
-  {
     name: "list_people",
     description: "List people who can be recorded as having paid.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, title: "List people" },
+  },
+  {
+    name: "list_tags",
+    description: "List tags an expense can use. Names are lowercase kebab-case.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, title: "List tags" },
   },
 ];
 
 const WRITE_TOOLS = [
   {
     name: "add_expense",
-    description: "Add one expense. Category and person must already exist.",
+    description: "Add one expense. The person, and any tags, must already exist.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string" },
         amount: { type: "string", description: "Euros, such as 1234.50 or 1.234,50." },
         date: { type: "string", description: "YYYY-MM-DD. The day the expense is logged." },
-        category: { type: "string" },
         person: { type: "string" },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Existing lowercase kebab-case tags. Defaults to none.",
+        },
         settled: { type: "boolean", description: "Overdracht. Defaults to true." },
       },
-      required: ["name", "amount", "date", "category", "person"],
+      required: ["name", "amount", "date", "person"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, title: "Add expense" },
@@ -101,7 +121,7 @@ const WRITE_TOOLS = [
   {
     name: "update_expense",
     description:
-      "Change one expense. Send id and only the fields to change. Category and person must already exist.",
+      "Change one expense. Send id and only the fields to change. The person, and any tags, must already exist. Sending tags replaces the whole set.",
     inputSchema: {
       type: "object",
       properties: {
@@ -109,25 +129,18 @@ const WRITE_TOOLS = [
         name: { type: "string" },
         amount: { type: "string", description: "Euros, such as 1234.50 or 1.234,50." },
         date: { type: "string", description: "YYYY-MM-DD. The day the expense is logged." },
-        category: { type: "string" },
         person: { type: "string" },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Replaces the tag set. An empty array clears it. Omit to leave tags unchanged.",
+        },
         settled: { type: "boolean", description: "Overdracht." },
       },
       required: ["id"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, title: "Update expense" },
-  },
-  {
-    name: "add_category",
-    description: "Add a category. Matching names are case-insensitive.",
-    inputSchema: {
-      type: "object",
-      properties: { name: { type: "string" } },
-      required: ["name"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, title: "Add category" },
   },
   {
     name: "add_person",
@@ -139,6 +152,17 @@ const WRITE_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, title: "Add person" },
+  },
+  {
+    name: "add_tag",
+    description: "Add a tag. The name must be lowercase kebab-case, such as kitchen or roof-repair.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, title: "Add tag" },
   },
 ];
 
@@ -167,9 +191,9 @@ function expenseJson(row: ExpenseRow): Record<string, unknown> {
     name: row.name,
     amount: formatAmountInput(row.amountCents),
     amount_cents: row.amountCents,
-    category: row.category,
     person: row.person,
     settled: row.settled,
+    tags: row.tags,
   };
 }
 
@@ -189,7 +213,28 @@ function isFailure(value: ToolResult | object): value is ToolResult {
   return "text" in value;
 }
 
-async function readFilter(args: Record<string, unknown>): Promise<{ from?: string; to?: string; category?: string; person?: string } | ToolResult> {
+function parseTagList(value: unknown): string[] | ToolResult {
+  if (!Array.isArray(value)) {
+    return fail(TAGS_ERROR);
+  }
+  const tags: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      return fail(TAGS_ERROR);
+    }
+    const tag = parseTag(item);
+    if (!tag) {
+      return fail(TAGS_ERROR);
+    }
+    if (!tags.includes(tag)) {
+      tags.push(tag);
+    }
+  }
+  tags.sort((a, b) => a.localeCompare(b));
+  return tags;
+}
+
+async function readFilter(args: Record<string, unknown>): Promise<ExpenseFilter | ToolResult> {
   const from = text(args.from);
   const to = text(args.to);
   if (from && !parseDate(from)) {
@@ -198,7 +243,17 @@ async function readFilter(args: Record<string, unknown>): Promise<{ from?: strin
   if (to && !parseDate(to)) {
     return fail("to must be YYYY-MM-DD.");
   }
-  return { from, to, category: text(args.category), person: text(args.person) };
+  let tags: string[] | undefined;
+  if ("tags" in args && args.tags !== undefined) {
+    const parsed = parseTagList(args.tags);
+    if (isFailure(parsed)) {
+      return parsed;
+    }
+    if (parsed.length > 0) {
+      tags = parsed;
+    }
+  }
+  return { from, to, person: text(args.person), tags };
 }
 
 export async function callTool(
@@ -211,11 +266,11 @@ export async function callTool(
     return fail("This account can read the ledger. Changing rows needs expenses:write.");
   }
   try {
-    if (name === "list_categories") {
-      return { text: JSON.stringify(await ledger.listCategories()) };
-    }
     if (name === "list_people") {
       return { text: JSON.stringify(await ledger.listPeople()) };
+    }
+    if (name === "list_tags") {
+      return { text: JSON.stringify(await ledger.listTags()) };
     }
     if (name === "get_expense") {
       const id = whole(args.id);
@@ -237,8 +292,8 @@ export async function callTool(
     }
     if (name === "summarize_expenses") {
       const by = text(args.by);
-      if (by !== "year" && by !== "category" && by !== "person") {
-        return fail("by must be year, category, or person.");
+      if (by !== "year" && by !== "person" && by !== "tag") {
+        return fail("by must be year, person, or tag.");
       }
       const filter = await readFilter(args);
       if (isFailure(filter)) {
@@ -256,13 +311,6 @@ export async function callTool(
         ),
       };
     }
-    if (name === "add_category") {
-      const label = cleanLabel(text(args.name) ?? "");
-      if (!label) {
-        return fail("name is required.");
-      }
-      return { text: JSON.stringify(await ledger.addCategory(label)) };
-    }
     if (name === "add_person") {
       const label = cleanLabel(text(args.name) ?? "");
       if (!label) {
@@ -270,23 +318,37 @@ export async function callTool(
       }
       return { text: JSON.stringify(await ledger.addPerson(label)) };
     }
+    if (name === "add_tag") {
+      const label = parseTag(text(args.name) ?? "");
+      if (!label) {
+        return fail(TAG_ERROR);
+      }
+      return { text: JSON.stringify(await ledger.addTag(label)) };
+    }
     if (name === "add_expense") {
       const expenseName = cleanExpenseName(text(args.name) ?? "");
       const amount = parseAmount(typeof args.amount === "string" ? args.amount : "");
       const date = parseDate(text(args.date) ?? "");
-      const category = cleanLabel(text(args.category) ?? "");
       const person = cleanLabel(text(args.person) ?? "");
       const settled = parseSettled(args.settled);
-      if (!expenseName || amount === null || !date || !category || !person || settled === null) {
-        return fail("name, amount, date (YYYY-MM-DD), category, and person are required. amount is euros, such as 1234.50.");
+      if (!expenseName || amount === null || !date || !person || settled === null) {
+        return fail("name, amount, date (YYYY-MM-DD), and person are required. amount is euros, such as 1234.50.");
+      }
+      let tags: string[] = [];
+      if ("tags" in args && args.tags !== undefined) {
+        const parsed = parseTagList(args.tags);
+        if (isFailure(parsed)) {
+          return parsed;
+        }
+        tags = parsed;
       }
       const saved = await ledger.addExpense({
         name: expenseName,
         amountCents: amount,
         spentOn: date,
-        category,
         person,
         settled,
+        tags,
       });
       return { text: JSON.stringify(expenseJson(saved)) };
     }
@@ -303,9 +365,9 @@ export async function callTool(
         name: existing.name,
         amountCents: existing.amountCents,
         spentOn: existing.spentOn,
-        category: existing.category,
         person: existing.person,
         settled: existing.settled,
+        tags: [...existing.tags],
       };
       let changed = false;
       if ("name" in args) {
@@ -332,20 +394,20 @@ export async function callTool(
         next.spentOn = date;
         changed = true;
       }
-      if ("category" in args) {
-        const category = cleanLabel(text(args.category) ?? "");
-        if (!category) {
-          return fail("category is empty.");
-        }
-        next.category = category;
-        changed = true;
-      }
       if ("person" in args) {
         const person = cleanLabel(text(args.person) ?? "");
         if (!person) {
           return fail("person is empty.");
         }
         next.person = person;
+        changed = true;
+      }
+      if ("tags" in args) {
+        const parsed = parseTagList(args.tags);
+        if (isFailure(parsed)) {
+          return parsed;
+        }
+        next.tags = parsed;
         changed = true;
       }
       if ("settled" in args) {
@@ -360,7 +422,7 @@ export async function callTool(
         changed = true;
       }
       if (!changed) {
-        return fail("Send a field to change, such as category.");
+        return fail("Send a field to change, such as name.");
       }
       const saved = await ledger.updateExpense(id, next);
       return { text: JSON.stringify(expenseJson(saved)) };

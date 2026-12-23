@@ -1,5 +1,9 @@
 const LABEL_MAX = 80;
 const EXPENSE_NAME_MAX = 200;
+const TAG_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export const TAG_ERROR = "Tag must be lowercase kebab-case, such as kitchen or roof-repair.";
+export const TAGS_ERROR = "Tags must be lowercase kebab-case, such as kitchen or roof-repair.";
 
 export function cleanLabel(raw: string, max = LABEL_MAX): string | null {
   const name = raw.trim().replace(/\s+/g, " ");
@@ -11,6 +15,15 @@ export function cleanLabel(raw: string, max = LABEL_MAX): string | null {
 
 export function cleanExpenseName(raw: string): string | null {
   return cleanLabel(raw, EXPENSE_NAME_MAX);
+}
+
+/** Lowercase kebab-case. Rejects capitals, spaces, and underscores. Does not rewrite them. */
+export function parseTag(raw: string): string | null {
+  const name = raw.trim();
+  if (!name || name.length > LABEL_MAX || !TAG_NAME.test(name)) {
+    return null;
+  }
+  return name;
 }
 
 /** Calendar date, YYYY-MM-DD. Rejects impossible days. */

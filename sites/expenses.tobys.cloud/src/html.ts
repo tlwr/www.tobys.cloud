@@ -2,6 +2,7 @@ import { flash, nav, siteHeader, stylesheetLink } from "@tobys/ui";
 import { formatAmountInput, formatEuros } from "./fields";
 import {
   nextExpenseSort,
+  normalizeTags,
   type ExpenseInput,
   type ExpenseRow,
   type ExpenseSort,
@@ -12,7 +13,10 @@ import {
 
 export type ExpenseDraft = ExpenseInput & { amountText?: string };
 
-export type WebFilter = { from: string; to: string; category: string; person: string };
+export type WebFilter = { from: string; to: string; person: string; tags: string[] };
+
+/** Names longer than this are clipped on screen. The copied text stays the full name. */
+const NAME_CAP = 48;
 
 type Page = "expenses" | "new" | "reports" | "admin" | "edit";
 
@@ -80,6 +84,31 @@ function layout(opts: {
     }
     .control { margin: 1rem 0; }
     .section + .section { margin-top: 2.5rem; }
+    fieldset.tags { border: 0; margin: 1rem 0; padding: 0; }
+    fieldset.tags label { display: inline-block; margin: 0 1rem 0.5rem 0; }
+    select[multiple].field { min-height: 6rem; }
+    /* .clip draws the ellipsis and is not copied. .full is the expense name on the clipboard. */
+    .name {
+      display: inline-block;
+      max-width: 48ch;
+      position: relative;
+      vertical-align: bottom;
+      white-space: nowrap;
+    }
+    .name .clip {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      user-select: none;
+    }
+    .name .full {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      color: transparent;
+    }
+    table.data tbody tr:hover .name .full { color: transparent; }
   </style>
 </head>
 <body>
@@ -113,11 +142,11 @@ export function expensesHref(parts: Partial<WebFilter> & { sort?: ExpenseSort })
   if (parts.to) {
     params.set("to", parts.to);
   }
-  if (parts.category) {
-    params.set("category", parts.category);
-  }
   if (parts.person) {
     params.set("person", parts.person);
+  }
+  for (const tag of normalizeTags(parts.tags)) {
+    params.append("tag", tag);
   }
   if (parts.sort) {
     params.set("sort", parts.sort.column);
@@ -127,7 +156,21 @@ export function expensesHref(parts: Partial<WebFilter> & { sort?: ExpenseSort })
   return query ? `/expenses?${query}` : "/expenses";
 }
 
-function expenseFields(input: ExpenseDraft, categories: Named[], people: Named[]): string {
+function tagChoices(tags: Named[], selected: string[]): string {
+  if (tags.length === 0) {
+    return `<p>No tags yet. <a href="/admin">Add a tag</a> on the Admin page.</p>`;
+  }
+  const chosen = new Set(selected);
+  const boxes = tags
+    .map((tag) => {
+      const checked = chosen.has(tag.name) ? " checked" : "";
+      return `<label><input type="checkbox" name="tag" value="${escapeHtml(tag.name)}"${checked}> ${escapeHtml(tag.name)}</label>`;
+    })
+    .join("");
+  return `<fieldset class="tags"><legend>Tags</legend>${boxes}</fieldset>`;
+}
+
+function expenseFields(input: ExpenseDraft, people: Named[], tags: Named[]): string {
   const amount =
     input.amountText !== undefined
       ? input.amountText
@@ -140,10 +183,9 @@ function expenseFields(input: ExpenseDraft, categories: Named[], people: Named[]
     <input class="field" id="name" name="name" required value="${escapeHtml(input.name)}">
     <label for="amount">Amount (EUR)</label>
     <input class="field" id="amount" name="amount" inputmode="decimal" required value="${escapeHtml(amount)}">
-    <label for="category">Category</label>
-    <select class="field" id="category" name="category" required>${options(categories, input.category)}</select>
     <label for="person">Paid by</label>
     <select class="field" id="person" name="person" required>${options(people, input.person)}</select>
+    ${tagChoices(tags, input.tags)}
     <label><input type="checkbox" name="settled" value="yes"${input.settled ? " checked" : ""}> Overdracht</label>`;
 }
 
@@ -170,11 +212,11 @@ function listNote(opts: {
 
 function filterCaption(filter: WebFilter): string {
   const parts: string[] = [];
-  if (filter.category) {
-    parts.push(`Category ${escapeHtml(filter.category)}`);
-  }
   if (filter.person) {
     parts.push(`Paid by ${escapeHtml(filter.person)}`);
+  }
+  for (const tag of filter.tags) {
+    parts.push(`Tag ${escapeHtml(tag)}`);
   }
   if (filter.from) {
     parts.push(`From ${escapeHtml(filter.from)}`);
@@ -188,20 +230,22 @@ function filterCaption(filter: WebFilter): string {
   return `<p>${parts.join(", ")}.</p>`;
 }
 
-function summaryTable(title: string, rows: string): string {
-  const body = rows || `<tr><td colspan="3">No expenses</td></tr>`;
+function summaryTable(title: string, rows: string, note = "", empty = "No expenses"): string {
+  const body = rows || `<tr><td colspan="3">${escapeHtml(empty)}</td></tr>`;
   return `<h2>${escapeHtml(title)}</h2>
+    ${note}
     <table class="data"><thead><tr><th></th><th>Entries</th><th>Total</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const EXPENSE_COLUMNS: { key: ExpenseSortColumn; label: string }[] = [
   { key: "date", label: "Date" },
   { key: "name", label: "Name" },
-  { key: "category", label: "Category" },
   { key: "person", label: "Paid by" },
   { key: "settled", label: "Overdracht" },
   { key: "amount", label: "Amount" },
 ];
+
+const TAG_HEADER = "<th>Tags</th>";
 
 function columnHeader(column: (typeof EXPENSE_COLUMNS)[number], filter: WebFilter, sort?: ExpenseSort): string {
   const next = nextExpenseSort(sort, column.key);
@@ -212,16 +256,25 @@ function columnHeader(column: (typeof EXPENSE_COLUMNS)[number], filter: WebFilte
   return `<th aria-sort="${aria}"><a href="${escapeHtml(href)}">${escapeHtml(column.label)}${mark}</a></th>`;
 }
 
+function tagLinks(row: ExpenseRow): string {
+  return row.tags
+    .map((tag) => `<a href="${escapeHtml(expensesHref({ tags: [tag] }))}">${escapeHtml(tag)}</a>`)
+    .join(" ");
+}
+
+function clippedName(name: string, write: boolean, id: number): string {
+  const text = escapeHtml(name);
+  const title = name.length > NAME_CAP ? ` title="${text}"` : "";
+  const body = `<span class="clip" aria-hidden="true">${text}</span><span class="full">${text}</span>`;
+  return write ? `<a class="name" href="/expenses/${id}"${title}>${body}</a>` : `<span class="name"${title}>${body}</span>`;
+}
+
 function columnCell(row: ExpenseRow, key: ExpenseSortColumn, write: boolean): string {
   switch (key) {
     case "date":
       return escapeHtml(row.spentOn);
     case "name":
-      return write
-        ? `<a href="/expenses/${row.id}">${escapeHtml(row.name)}</a>`
-        : escapeHtml(row.name);
-    case "category":
-      return `<a href="${escapeHtml(expensesHref({ category: row.category }))}">${escapeHtml(row.category)}</a>`;
+      return clippedName(row.name, write, row.id);
     case "person":
       return `<a href="${escapeHtml(expensesHref({ person: row.person }))}">${escapeHtml(row.person)}</a>`;
     case "settled":
@@ -244,10 +297,16 @@ export function expensesHtml(opts: {
   sort?: ExpenseSort;
   notice: string;
 }): string {
-  const headers = EXPENSE_COLUMNS.map((column) => columnHeader(column, opts.filter, opts.sort)).join("");
+  const headers = EXPENSE_COLUMNS.map((column) => {
+    const cell = columnHeader(column, opts.filter, opts.sort);
+    return column.key === "person" ? `${TAG_HEADER}${cell}` : cell;
+  }).join("");
   const rows = opts.expenses
     .map((row) => {
-      const cells = EXPENSE_COLUMNS.map((column) => `<td>${columnCell(row, column.key, opts.write)}</td>`).join("");
+      const cells = EXPENSE_COLUMNS.map((column) => {
+        const cell = `<td>${columnCell(row, column.key, opts.write)}</td>`;
+        return column.key === "person" ? `<td>${tagLinks(row)}</td>${cell}` : cell;
+      }).join("");
       return `<tr>${cells}</tr>`;
     })
     .join("");
@@ -255,7 +314,7 @@ export function expensesHtml(opts: {
     ${filterCaption(opts.filter)}
     <table class="data">
       <thead><tr>${headers}</tr></thead>
-      <tbody>${rows || `<tr><td colspan="${EXPENSE_COLUMNS.length}">No expenses</td></tr>`}</tbody>
+      <tbody>${rows || `<tr><td colspan="${EXPENSE_COLUMNS.length + 1}">No expenses</td></tr>`}</tbody>
     </table>`;
   return layout({
     email: opts.email,
@@ -268,14 +327,14 @@ export function expensesHtml(opts: {
 
 export function newExpenseHtml(opts: {
   email: string;
-  categories: Named[];
   people: Named[];
+  tags: Named[];
   draft: ExpenseDraft;
   alert: string;
 }): string {
   const body = `<h2>Add expense</h2>
     <form method="post" action="/expenses">
-      ${expenseFields(opts.draft, opts.categories, opts.people)}
+      ${expenseFields(opts.draft, opts.people, opts.tags)}
       ${control(`<button class="btn btn-primary" type="submit">Add</button>`)}
     </form>
     <p><a href="/expenses">Back</a></p>`;
@@ -297,23 +356,14 @@ function nameList(rows: Named[]): string {
 
 export function adminHtml(opts: {
   email: string;
-  categories: Named[];
   people: Named[];
-  categoryName: string;
+  tags: Named[];
   personName: string;
+  tagName: string;
   notice: string;
   alert: string;
 }): string {
   const body = `<section class="section">
-      <h2>Add category</h2>
-      <form method="post" action="/categories">
-        <label for="category-name">Name</label>
-        <input class="field" id="category-name" name="name" required value="${escapeHtml(opts.categoryName)}">
-        ${control(`<button class="btn" type="submit">Add category</button>`)}
-      </form>
-      ${nameList(opts.categories)}
-    </section>
-    <section class="section">
       <h2>Add person</h2>
       <form method="post" action="/people">
         <label for="person-name">Name</label>
@@ -321,6 +371,16 @@ export function adminHtml(opts: {
         ${control(`<button class="btn" type="submit">Add person</button>`)}
       </form>
       ${nameList(opts.people)}
+    </section>
+    <section class="section">
+      <h2>Add tag</h2>
+      <form method="post" action="/tags">
+        <label for="tag-name">Name</label>
+        <input class="field" id="tag-name" name="name" required pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${escapeHtml(opts.tagName)}">
+        <p>Lowercase kebab-case, such as kitchen or roof-repair.</p>
+        ${control(`<button class="btn" type="submit">Add tag</button>`)}
+      </form>
+      ${nameList(opts.tags)}
     </section>`;
   return layout({
     email: opts.email,
@@ -332,22 +392,32 @@ export function adminHtml(opts: {
   });
 }
 
-function filterForm(filter: WebFilter, categories: Named[], people: Named[]): string {
+function selectedOptions(rows: Named[], selected: string[]): string {
+  const chosen = new Set(selected);
+  return rows
+    .map((row) => {
+      const current = chosen.has(row.name) ? " selected" : "";
+      return `<option value="${escapeHtml(row.name)}"${current}>${escapeHtml(row.name)}</option>`;
+    })
+    .join("");
+}
+
+function filterForm(filter: WebFilter, people: Named[], tags: Named[]): string {
   return `<form method="get" action="/reports">
       <label for="from">From</label>
       <input class="field" id="from" name="from" type="date" value="${escapeHtml(filter.from)}">
       <label for="to">To</label>
       <input class="field" id="to" name="to" type="date" value="${escapeHtml(filter.to)}">
-      <label for="filter-category">Category</label>
-      <select class="field" id="filter-category" name="category">
-        <option value="">All</option>
-        ${options(categories, filter.category)}
-      </select>
       <label for="filter-person">Paid by</label>
       <select class="field" id="filter-person" name="person">
         <option value="">All</option>
         ${options(people, filter.person)}
       </select>
+      <label for="filter-tag">Tags</label>
+      <select class="field" id="filter-tag" name="tag" multiple>
+        ${selectedOptions(tags, filter.tags)}
+      </select>
+      <p>Leave tags empty for every expense. Otherwise an expense must have every selected tag.</p>
       ${control(`<button class="btn" type="submit">Filter</button>`)}
     </form>`;
 }
@@ -355,10 +425,10 @@ function filterForm(filter: WebFilter, categories: Named[], people: Named[]): st
 export function reportsHtml(opts: {
   email: string;
   write: boolean;
-  categories: Named[];
   people: Named[];
+  tags: Named[];
   years: SummaryRow[];
-  byCategory: SummaryRow[];
+  byTag: SummaryRow[];
   filter: WebFilter;
 }): string {
   const years = opts.years
@@ -367,23 +437,28 @@ export function reportsHtml(opts: {
         ? `<a href="${escapeHtml(expensesHref({
             from: `${row.key}-01-01`,
             to: `${row.key}-12-31`,
-            category: opts.filter.category,
             person: opts.filter.person,
+            tags: opts.filter.tags,
           }))}">${escapeHtml(row.key)}</a>`
         : escapeHtml(row.key);
       return `<tr><td>${label}</td><td>${row.count}</td><td>${escapeHtml(formatEuros(row.amountCents))}</td></tr>`;
     })
     .join("");
-  const categories = opts.byCategory
+  const tags = opts.byTag
     .map((row) => {
-      const href = expensesHref({ ...opts.filter, category: row.key });
+      const href = expensesHref({ ...opts.filter, tags: [row.key] });
       return `<tr><td><a href="${escapeHtml(href)}">${escapeHtml(row.key)}</a></td><td>${row.count}</td><td>${escapeHtml(formatEuros(row.amountCents))}</td></tr>`;
     })
     .join("");
-  const body = `${filterForm(opts.filter, opts.categories, opts.people)}
+  const body = `${filterForm(opts.filter, opts.people, opts.tags)}
     <p><a href="${escapeHtml(expensesHref(opts.filter))}">Show these expenses</a></p>
     ${summaryTable("Year", years)}
-    ${summaryTable("Category", categories)}`;
+    ${summaryTable(
+      "Tags",
+      tags,
+      "<p>Tag totals overlap. An expense with more than one tag is counted under each tag, so these totals are not a sum of the ledger.</p>",
+      "No tagged expenses",
+    )}`;
   return layout({
     email: opts.email,
     write: opts.write,
@@ -395,13 +470,13 @@ export function reportsHtml(opts: {
 export function editHtml(opts: {
   email: string;
   expense: ExpenseRow;
-  categories: Named[];
   people: Named[];
+  tags: Named[];
   alert: string;
 }): string {
   const body = `<h2>${escapeHtml(opts.expense.name)}</h2>
     <form method="post" action="/expenses/${opts.expense.id}">
-      ${expenseFields(opts.expense, opts.categories, opts.people)}
+      ${expenseFields(opts.expense, opts.people, opts.tags)}
       ${control(`<button class="btn btn-primary" type="submit">Save</button>`)}
     </form>
     <form method="post" action="/expenses/${opts.expense.id}/delete">

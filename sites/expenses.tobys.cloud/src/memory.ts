@@ -1,7 +1,9 @@
+import { TAG_ERROR, parseTag } from "./fields";
 import {
   LedgerError,
   compareExpenses,
   matchesFilter,
+  normalizeTags,
   sameName,
   type ExpenseFilter,
   type ExpenseInput,
@@ -15,7 +17,7 @@ import {
 
 export function memoryLedger(): Ledger {
   const people: Named[] = [];
-  const categories: Named[] = [];
+  const tags: Named[] = [];
   const expenses: ExpenseRow[] = [];
   let nextId = 1;
 
@@ -34,16 +36,43 @@ export function memoryLedger(): Ledger {
     return { ...row };
   }
 
-  function resolve(input: ExpenseInput): ExpenseInput {
-    const category = findNamed(categories, input.category);
-    if (!category) {
-      throw new LedgerError("missing_category", `Unknown category "${input.category}".`);
+  function resolveTags(names: readonly string[] | undefined): string[] {
+    const resolved: string[] = [];
+    for (const name of normalizeTags(names)) {
+      const tagName = parseTag(name);
+      if (!tagName) {
+        throw new LedgerError("invalid_tag", TAG_ERROR);
+      }
+      const tag = tags.find((row) => row.name === tagName);
+      if (!tag) {
+        throw new LedgerError("missing_tag", `Unknown tag "${tagName}".`);
+      }
+      resolved.push(tag.name);
     }
+    return resolved;
+  }
+
+  function resolve(input: ExpenseInput): ExpenseInput {
     const person = findNamed(people, input.person);
     if (!person) {
       throw new LedgerError("missing_person", `Unknown person "${input.person}".`);
     }
-    return { ...input, category: category.name, person: person.name };
+    return {
+      ...input,
+      person: person.name,
+      tags: resolveTags(input.tags),
+    };
+  }
+
+  function copy(row: ExpenseRow): ExpenseRow {
+    return { ...row, tags: [...row.tags] };
+  }
+
+  function addGroup(groups: Map<string, SummaryRow>, key: string, row: ExpenseRow) {
+    const current = groups.get(key) ?? { key, count: 0, amountCents: 0 };
+    current.count += 1;
+    current.amountCents += row.amountCents;
+    groups.set(key, current);
   }
 
   function summarize(by: SummaryBy, filter: ExpenseFilter): SummaryRow[] {
@@ -52,16 +81,17 @@ export function memoryLedger(): Ledger {
       if (!matchesFilter(row, filter)) {
         continue;
       }
-      const key = by === "year" ? row.spentOn.slice(0, 4) : by === "category" ? row.category : row.person;
-      const current = groups.get(key) ?? { key, count: 0, amountCents: 0 };
-      current.count += 1;
-      current.amountCents += row.amountCents;
-      groups.set(key, current);
+      if (by === "tag") {
+        for (const tag of row.tags) {
+          addGroup(groups, tag, row);
+        }
+        continue;
+      }
+      const key = by === "year" ? row.spentOn.slice(0, 4) : row.person;
+      addGroup(groups, key, row);
     }
     const rows = [...groups.values()];
-    if (by === "year") {
-      rows.sort((a, b) => a.key.localeCompare(b.key));
-    } else if (by === "category") {
+    if (by === "tag") {
       rows.sort((a, b) => b.amountCents - a.amountCents || a.key.localeCompare(b.key));
     } else {
       rows.sort((a, b) => a.key.localeCompare(b.key));
@@ -73,21 +103,32 @@ export function memoryLedger(): Ledger {
     async listPeople() {
       return people.map((row) => ({ ...row }));
     },
-    async listCategories() {
-      return categories.map((row) => ({ ...row }));
+    async listTags() {
+      return tags.map((row) => ({ ...row }));
     },
     async addPerson(name) {
       return addNamed(people, name, "Person");
     },
-    async addCategory(name) {
-      return addNamed(categories, name, "Category");
+    async addTag(name) {
+      const tagName = parseTag(name);
+      if (!tagName) {
+        throw new LedgerError("invalid_tag", TAG_ERROR);
+      }
+      if (tags.some((row) => row.name === tagName)) {
+        throw new LedgerError("duplicate", "Tag already exists.");
+      }
+      const row = { id: nextId, name: tagName };
+      nextId += 1;
+      tags.push(row);
+      tags.sort((a, b) => a.name.localeCompare(b.name));
+      return { ...row };
     },
     async addExpense(input) {
       const resolved = resolve(input);
-      const row = { ...resolved, id: nextId };
+      const row: ExpenseRow = { ...resolved, id: nextId, tags: [...resolved.tags] };
       nextId += 1;
       expenses.push(row);
-      return { ...row };
+      return copy(row);
     },
     async updateExpense(id, input) {
       const index = expenses.findIndex((row) => row.id === id);
@@ -95,9 +136,9 @@ export function memoryLedger(): Ledger {
         throw new LedgerError("not_found", "Expense not found.");
       }
       const resolved = resolve(input);
-      const row = { ...resolved, id };
+      const row: ExpenseRow = { ...resolved, id, tags: [...resolved.tags] };
       expenses[index] = row;
-      return { ...row };
+      return copy(row);
     },
     async deleteExpense(id) {
       const index = expenses.findIndex((row) => row.id === id);
@@ -108,14 +149,14 @@ export function memoryLedger(): Ledger {
     },
     async getExpense(id) {
       const row = expenses.find((item) => item.id === id);
-      return row ? { ...row } : null;
+      return row ? copy(row) : null;
     },
     async listExpenses(filter: ListFilter) {
       return expenses
         .filter((row) => matchesFilter(row, filter))
         .sort((a, b) => compareExpenses(a, b, filter.sort))
         .slice(filter.offset, filter.offset + filter.limit)
-        .map((row) => ({ ...row }));
+        .map(copy);
     },
     async summarize(by, filter) {
       return summarize(by, filter);

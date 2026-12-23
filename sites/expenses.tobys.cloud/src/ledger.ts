@@ -4,9 +4,9 @@ export type ExpenseInput = {
   spentOn: string;
   name: string;
   amountCents: number;
-  category: string;
   person: string;
   settled: boolean;
+  tags: string[];
 };
 
 export type ExpenseRow = ExpenseInput & { id: number };
@@ -16,11 +16,17 @@ export type SummaryRow = { key: string; count: number; amountCents: number };
 export type ExpenseFilter = {
   from?: string;
   to?: string;
-  category?: string;
   person?: string;
+  /** Every tag must be present. An empty list does not filter. */
+  tags?: string[];
 };
 
-export type ExpenseSortColumn = "date" | "name" | "category" | "person" | "settled" | "amount";
+/** Dedupe and sort. Comparison is exact, not case-insensitive. */
+export function normalizeTags(tags: readonly string[] | undefined): string[] {
+  return [...new Set(tags ?? [])].sort((a, b) => a.localeCompare(b));
+}
+
+export type ExpenseSortColumn = "date" | "name" | "person" | "settled" | "amount";
 
 export type ExpenseSort = { column: ExpenseSortColumn; direction: "asc" | "desc" };
 
@@ -37,7 +43,6 @@ export function parseExpenseSort(column: string, direction: string): ExpenseSort
   switch (column) {
     case "date":
     case "name":
-    case "category":
     case "person":
     case "settled":
     case "amount":
@@ -79,8 +84,6 @@ function compareColumn(left: ExpenseRow, right: ExpenseRow, column: ExpenseSortC
       return left.spentOn.localeCompare(right.spentOn);
     case "name":
       return left.name.localeCompare(right.name, undefined, { sensitivity: "accent" });
-    case "category":
-      return left.category.localeCompare(right.category, undefined, { sensitivity: "accent" });
     case "person":
       return left.person.localeCompare(right.person, undefined, { sensitivity: "accent" });
     case "settled":
@@ -90,15 +93,20 @@ function compareColumn(left: ExpenseRow, right: ExpenseRow, column: ExpenseSortC
   }
 }
 
-export type SummaryBy = "year" | "category" | "person";
+/** `tag` groups overlap: one expense is counted under each of its tags. */
+export type SummaryBy = "year" | "person" | "tag";
+
+export type LedgerErrorCode =
+  | "duplicate"
+  | "missing_person"
+  | "missing_tag"
+  | "invalid_tag"
+  | "not_found";
 
 export class LedgerError extends Error {
-  readonly code: "duplicate" | "missing_category" | "missing_person" | "not_found";
+  readonly code: LedgerErrorCode;
 
-  constructor(
-    code: "duplicate" | "missing_category" | "missing_person" | "not_found",
-    message: string,
-  ) {
+  constructor(code: LedgerErrorCode, message: string) {
     super(message);
     this.name = "LedgerError";
     this.code = code;
@@ -107,9 +115,9 @@ export class LedgerError extends Error {
 
 export type Ledger = {
   listPeople(): Promise<Named[]>;
-  listCategories(): Promise<Named[]>;
+  listTags(): Promise<Named[]>;
   addPerson(name: string): Promise<Named>;
-  addCategory(name: string): Promise<Named>;
+  addTag(name: string): Promise<Named>;
   addExpense(input: ExpenseInput): Promise<ExpenseRow>;
   updateExpense(id: number, input: ExpenseInput): Promise<ExpenseRow>;
   deleteExpense(id: number): Promise<void>;
@@ -129,11 +137,17 @@ export function matchesFilter(row: ExpenseRow, filter: ExpenseFilter): boolean {
   if (filter.to && row.spentOn > filter.to) {
     return false;
   }
-  if (filter.category && !sameName(row.category, filter.category)) {
-    return false;
-  }
   if (filter.person && !sameName(row.person, filter.person)) {
     return false;
+  }
+  const required = normalizeTags(filter.tags);
+  if (required.length > 0) {
+    const present = new Set(row.tags);
+    for (const tag of required) {
+      if (!present.has(tag)) {
+        return false;
+      }
+    }
   }
   return true;
 }

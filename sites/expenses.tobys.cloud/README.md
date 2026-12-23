@@ -1,8 +1,10 @@
 # expenses.tobys.cloud
 
-House ledger. `/expenses` lists recent rows. `/expenses/new` adds one. `/reports` holds the year totals, the category totals, and the filter. `/admin` adds categories and people. Assistants use `https://expenses.tobys.cloud/mcp`.
+House ledger. `/expenses` lists recent rows. `/expenses/new` adds one. `/reports` holds the year totals, the tag totals, and the filter. `/admin` adds people and tags. Assistants use `https://expenses.tobys.cloud/mcp`.
 
-Sign-in is auth.tobys.cloud. `expenses:read` opens the site and the connector. `expenses:write` adds expenses, categories, and people. A write grant also opens the site. The access token carries scope `expenses`, and `expenses:write` only when the account has that permission.
+Sign-in is auth.tobys.cloud. `expenses:read` opens the site and the connector. `expenses:write` adds expenses, people, and tags. A write grant also opens the site. The access token carries scope `expenses`, and `expenses:write` only when the account has that permission.
+
+A tag is lowercase kebab-case, such as `kitchen` or `roof-repair`. Tags are created on their own, and an expense may have several. Names that are not already tags are rejected. Tag totals overlap: an expense with two tags is counted under each. A long expense name is clipped to 48 characters on the list, with the full name on hover. Copying the row keeps the full name.
 
 The date is the day the row was logged. Amounts are stored as euro cents. Overdracht is the settled flag.
 
