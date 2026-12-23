@@ -46,8 +46,11 @@ job "executor" {
         EXECUTOR_APPS_PLATFORM            = "true"
       }
 
-      # Both keys must be set. A missing variable or a half-filled one fails
-      # the render, so the task does not start with SSO off.
+      # Both keys must be set. Nomad denies sprig's fail, and nomadVar is empty
+      # on the first render pass, so there is no else branch. Once the variable
+      # is present, an empty key reads a key that is not there.
+      # error_on_missing_key turns that into a render error. A missing variable
+      # blocks in nomadVar, so the task does not start with SSO off.
       template {
         destination          = "secrets/sso.env"
         env                  = true
@@ -55,12 +58,12 @@ job "executor" {
         error_on_missing_key = true
         data                 = <<-EOH
           {{ with nomadVar "nomad/jobs/executor" }}
-          {{ if or (not .client_id) (not .client_secret) }}{{ fail "nomad/jobs/executor requires client_id and client_secret" }}{{ end }}
+          {{ if or (not .client_id) (not .client_secret) }}{{ .nomad_jobs_executor_requires_client_id_and_client_secret }}{{ end }}
           SSO_DISCOVERY_URL=https://auth.tobys.cloud/.well-known/openid-configuration
           SSO_CLIENT_ID={{ .client_id }}
           SSO_CLIENT_SECRET={{ .client_secret }}
           SSO_ALLOWED_DOMAINS=toby.codes
-          {{ else }}{{ fail "nomad/jobs/executor is required" }}{{ end }}
+          {{ end }}
         EOH
       }
 
