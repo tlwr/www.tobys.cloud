@@ -16,8 +16,9 @@ job "grafana-agent" {
         NODE_NAME = "${node.unique.name}"
       }
 
+      # Credentials render into the memory-backed secrets dir, mounted read-only.
       template {
-        destination = "local/config.alloy"
+        destination = "secrets/config.alloy"
         env         = false
         data        = <<-EOH
           // One remote_write for every scrape. The password is a raw string so
@@ -313,7 +314,7 @@ job "grafana-agent" {
         ]
 
         volumes = [
-          "local/config.alloy:/etc/alloy/config.alloy",
+          "secrets/config.alloy:/etc/alloy/config.alloy:ro",
           "/opt/nomad/docker-volumes/grafana-agent-wal:/var/lib/agent/wal",
         ]
 

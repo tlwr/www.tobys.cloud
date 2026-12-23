@@ -66,7 +66,8 @@ job "unpoller" {
           {{ end }}
         EOH
 
-        destination = "local/up.conf"
+        # Controller password renders into the memory-backed secrets dir.
+        destination = "secrets/up.conf"
         env         = false
       }
 
@@ -75,7 +76,7 @@ job "unpoller" {
         network_mode = "host"
 
         volumes = [
-          "local/up.conf:/etc/unpoller/up.conf",
+          "secrets/up.conf:/etc/unpoller/up.conf:ro",
         ]
       }
 

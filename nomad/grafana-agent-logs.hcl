@@ -31,8 +31,9 @@ job "grafana-agent-logs" {
         NODE_NAME = "${node.unique.name}"
       }
 
+      # Credentials render into the memory-backed secrets dir, mounted read-only.
       template {
-        destination = "local/config.alloy"
+        destination = "secrets/config.alloy"
         env         = false
         data        = <<-EOH
           prometheus.remote_write "metrics" {
@@ -124,7 +125,7 @@ job "grafana-agent-logs" {
         ]
 
         volumes = [
-          "local/config.alloy:/etc/alloy/config.alloy",
+          "secrets/config.alloy:/etc/alloy/config.alloy:ro",
           "/var/log/journal:/var/log/journal:ro",
           "/run/log/journal:/run/log/journal:ro",
           "/etc/machine-id:/etc/machine-id:ro",
