@@ -46,6 +46,18 @@ const EXPENSE_ERROR =
 
 const LIST_LIMIT = 500;
 
+/** Positive integer route id. A bad value 404s before D1 sees NaN. */
+function expenseRouteId(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return null;
+  }
+  return id;
+}
+
 function today(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Amsterdam" });
 }
@@ -303,8 +315,12 @@ export function createApp(resolve: (env: Env) => Ledger) {
     if (gate instanceof Response) {
       return gate;
     }
+    const expenseId = expenseRouteId(c.req.param("id"));
+    if (expenseId === null) {
+      return c.text("Not found", 404);
+    }
     const ledger = resolve(c.env);
-    const expense = await ledger.getExpense(Number(c.req.param("id")));
+    const expense = await ledger.getExpense(expenseId);
     if (!expense) {
       return c.text("Not found", 404);
     }
@@ -317,8 +333,11 @@ export function createApp(resolve: (env: Env) => Ledger) {
     if (gate instanceof Response) {
       return gate;
     }
+    const expenseId = expenseRouteId(c.req.param("id"));
+    if (expenseId === null) {
+      return c.text("Not found", 404);
+    }
     const ledger = resolve(c.env);
-    const expenseId = Number(c.req.param("id"));
     const existing = await ledger.getExpense(expenseId);
     if (!existing) {
       return c.text("Not found", 404);
@@ -361,8 +380,12 @@ export function createApp(resolve: (env: Env) => Ledger) {
     if (gate instanceof Response) {
       return gate;
     }
+    const expenseId = expenseRouteId(c.req.param("id"));
+    if (expenseId === null) {
+      return c.text("Not found", 404);
+    }
     try {
-      await resolve(c.env).deleteExpense(Number(c.req.param("id")));
+      await resolve(c.env).deleteExpense(expenseId);
     } catch (error) {
       if (error instanceof LedgerError && error.code === "not_found") {
         return c.text("Not found", 404);

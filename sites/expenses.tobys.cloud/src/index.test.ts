@@ -308,6 +308,27 @@ describe("expenses site", () => {
     expect(await ledger.getExpense(saved.id)).toBeNull();
   });
 
+  it("404s an expense id that is not a positive integer", async () => {
+    const ledger = memoryLedger();
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
+    for (const id of ["abc", "1.5", "0", "1e2", "9007199254740993"]) {
+      const edit = await app.request(`http://localhost/expenses/${id}`, { headers }, env());
+      expect(edit.status, id).toBe(404);
+      const saved = await app.request(`http://localhost/expenses/${id}`, {
+        method: "POST",
+        headers,
+        body: new URLSearchParams({ name: "Lamp" }),
+      }, env());
+      expect(saved.status, id).toBe(404);
+      const removed = await app.request(`http://localhost/expenses/${id}/delete`, {
+        method: "POST",
+        headers,
+      }, env());
+      expect(removed.status, id).toBe(404);
+    }
+  });
+
   it("rejects MCP calls without a bearer token", async () => {
     const app = appFor(memoryLedger());
     const response = await app.request("/mcp", { method: "POST", body: "{}" }, env());
