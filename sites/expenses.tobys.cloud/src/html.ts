@@ -1,4 +1,5 @@
 import { flash, nav, siteHeader, stylesheetLink } from "@tobys/ui";
+import { CHART_SCRIPT } from "./chart";
 import { formatAmountInput, formatEuros } from "./fields";
 import {
   nextExpenseSort,
@@ -10,6 +11,7 @@ import {
   type Named,
   type SummaryRow,
 } from "./ledger";
+import { axisLabel, bucketLines, type BucketUnit, type ChartBucket } from "./series";
 
 export type ExpenseDraft = ExpenseInput & { amountText?: string };
 
@@ -40,6 +42,8 @@ function layout(opts: {
   body: string;
   notice?: string;
   alert?: string;
+  script?: string;
+  nonce?: string;
 }): string {
   const links = [
     item("/expenses", "Expenses", opts.page === "expenses" || opts.page === "edit"),
@@ -60,6 +64,10 @@ function layout(opts: {
   ]
     .filter(Boolean)
     .join("");
+  const script =
+    opts.script && opts.nonce
+      ? `<script nonce="${escapeHtml(opts.nonce)}">${opts.script}</script>`
+      : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -109,6 +117,66 @@ function layout(opts: {
       color: transparent;
     }
     table.data tbody tr:hover .name .full { color: transparent; }
+    figure.series {
+      position: relative;
+      margin: 0 0 1.5rem;
+      font-family: var(--font-ui);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    figure.series .plot {
+      display: flex;
+      align-items: flex-end;
+      height: 160px;
+      border-bottom: 1px solid var(--border);
+      gap: 2px;
+      touch-action: none;
+      user-select: none;
+    }
+    figure.series .bar {
+      flex: 1 1 0;
+      height: 100%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      min-width: 0;
+    }
+    figure.series a.bar { border: 0; color: inherit; }
+    figure.series .fill {
+      width: 100%;
+      max-width: 36px;
+      height: var(--h, 0%);
+      background: var(--accent);
+    }
+    figure.series .bar:hover .fill,
+    figure.series .bar:focus .fill { background: var(--fg); }
+    figure.series .bar.picked { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+    figure.series .axis { position: relative; height: 1.2rem; margin-top: 0.25rem; }
+    figure.series .axis span {
+      position: absolute;
+      top: 0;
+      color: var(--muted);
+      font-size: 0.75rem;
+      white-space: nowrap;
+    }
+    figure.series .axis span.mid { transform: translateX(-50%); }
+    figure.series .axis span.end { transform: translateX(-100%); }
+    .hint { color: var(--muted); font-size: 0.75rem; margin: 0.4rem 0 1rem; }
+    figure.series .hint { margin: 0.4rem 0 0; }
+    figure.series .tip {
+      position: absolute;
+      z-index: 2;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.6rem;
+      font-size: 0.75rem;
+      line-height: 1.4;
+      pointer-events: none;
+      max-width: 16rem;
+    }
+    figure.series .tip p { margin: 0; }
+    figure.series .tip .tip-label { font-weight: 700; }
   </style>
 </head>
 <body>
@@ -116,6 +184,7 @@ function layout(opts: {
     ${siteHeader("Expenses", navigation)}
     ${flashes}
     ${opts.body}
+    ${script}
   </div>
 </body>
 </html>`;
@@ -269,6 +338,102 @@ function clippedName(name: string, write: boolean, id: number): string {
   return write ? `<a class="name" href="/expenses/${id}"${title}>${body}</a>` : `<span class="name"${title}>${body}</span>`;
 }
 
+function chartBase(filter: WebFilter, sort?: ExpenseSort): string {
+  return expensesHref({ person: filter.person, tags: filter.tags, sort });
+}
+
+function barHeight(cents: number, max: number): string {
+  if (cents <= 0 || max <= 0) {
+    return "0%";
+  }
+  const pct = Math.max(1.5, (cents / max) * 100);
+  return `${Math.round(pct * 10) / 10}%`;
+}
+
+function tickIndexes(count: number): number[] {
+  const limit = 6;
+  if (count <= limit) {
+    return Array.from({ length: count }, (_, index) => index);
+  }
+  const indexes: number[] = [];
+  for (let slot = 0; slot < limit; slot += 1) {
+    indexes.push(Math.round((slot * (count - 1)) / (limit - 1)));
+  }
+  return [...new Set(indexes)];
+}
+
+function axisHtml(buckets: ChartBucket[], unit: BucketUnit): string {
+  const showYear = buckets[0].from.slice(0, 4) !== buckets[buckets.length - 1].to.slice(0, 4);
+  const last = buckets.length - 1;
+  const ticks = tickIndexes(buckets.length)
+    .map((index) => {
+      const place = last === 0 || (index !== 0 && index !== last) ? "mid" : index === 0 ? "start" : "end";
+      const left = last === 0 ? 50 : Math.round((index / last) * 1000) / 10;
+      return `<span class="${place}" style="left: ${left}%">${escapeHtml(axisLabel(buckets[index], unit, showYear))}</span>`;
+    })
+    .join("");
+  return `<div class="axis">${ticks}</div>`;
+}
+
+function barHtml(bucket: ChartBucket, filter: WebFilter, sort: ExpenseSort | undefined, max: number): string {
+  const lines = bucketLines(bucket);
+  const tip = escapeHtml(JSON.stringify(lines));
+  const title = escapeHtml(lines.join(" · "));
+  const label = escapeHtml(`${lines[0]}, ${lines[1]}`);
+  const attrs = [
+    'class="bar"',
+    `data-from="${escapeHtml(bucket.from)}"`,
+    `data-to="${escapeHtml(bucket.to)}"`,
+    `data-tip="${tip}"`,
+    `title="${title}"`,
+    `aria-label="${label}"`,
+  ].join(" ");
+  const fill = `<span class="fill" style="--h: ${barHeight(bucket.amountCents, max)}" aria-hidden="true"></span>`;
+  const href = expensesHref({
+    from: bucket.from,
+    to: bucket.to,
+    person: filter.person,
+    tags: filter.tags,
+    sort,
+  });
+  return `<a ${attrs} href="${escapeHtml(href)}" draggable="false">${fill}</a>`;
+}
+
+function seriesChart(opts: {
+  series: { unit: BucketUnit; buckets: ChartBucket[] };
+  filter: WebFilter;
+  sort?: ExpenseSort;
+}): { html: string; script: boolean } {
+  const base = chartBase(opts.filter, opts.sort);
+  const dated = Boolean(opts.filter.from || opts.filter.to);
+  const { unit, buckets } = opts.series;
+  if (buckets.length === 0) {
+    if (!dated) {
+      return { html: "", script: false };
+    }
+    return {
+      html: `<p class="hint">No expenses in these dates. <a href="${escapeHtml(base)}">All dates</a></p>`,
+      script: false,
+    };
+  }
+  const max = buckets.reduce((peak, bucket) => Math.max(peak, bucket.amountCents), 0);
+  const bars = buckets.map((bucket) => barHtml(bucket, opts.filter, opts.sort, max)).join("");
+  const action =
+    buckets.length > 2
+      ? " Drag across the bars to filter the list, or choose one bar."
+      : " Choose a bar to filter the list.";
+  const clear = dated ? ` <a href="${escapeHtml(base)}">All dates</a>` : "";
+  return {
+    html: `<figure class="series" data-base="${escapeHtml(base)}" aria-label="Expenses by ${unit}">
+      <div class="plot">${bars}</div>
+      ${axisHtml(buckets, unit)}
+      <p class="hint">Each bar is a ${unit}.${action}${clear}</p>
+      <div class="tip" hidden></div>
+    </figure>`,
+    script: true,
+  };
+}
+
 function columnCell(row: ExpenseRow, key: ExpenseSortColumn, write: boolean): string {
   switch (key) {
     case "date":
@@ -296,7 +461,10 @@ export function expensesHtml(opts: {
   filter: WebFilter;
   sort?: ExpenseSort;
   notice: string;
+  series: { unit: BucketUnit; buckets: ChartBucket[] };
+  nonce: string;
 }): string {
+  const chart = seriesChart({ series: opts.series, filter: opts.filter, sort: opts.sort });
   const headers = EXPENSE_COLUMNS.map((column) => {
     const cell = columnHeader(column, opts.filter, opts.sort);
     return column.key === "person" ? `${TAG_HEADER}${cell}` : cell;
@@ -310,7 +478,8 @@ export function expensesHtml(opts: {
       return `<tr>${cells}</tr>`;
     })
     .join("");
-  const body = `${listNote({ ...opts, sorted: Boolean(opts.sort) })}
+  const body = `${chart.html}
+    ${listNote({ ...opts, sorted: Boolean(opts.sort) })}
     ${filterCaption(opts.filter)}
     <table class="data">
       <thead><tr>${headers}</tr></thead>
@@ -322,6 +491,8 @@ export function expensesHtml(opts: {
     page: "expenses",
     body,
     notice: opts.notice,
+    script: chart.script ? CHART_SCRIPT : undefined,
+    nonce: opts.nonce,
   });
 }
 

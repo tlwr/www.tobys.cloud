@@ -32,6 +32,7 @@ import {
   type SummaryRow,
 } from "./ledger";
 import { handleMcp, protectedResourceMetadata } from "./mcp";
+import { bucketSeries } from "./series";
 
 const NOTICES: Record<string, string> = {
   added: "Expense added.",
@@ -230,10 +231,11 @@ export function createApp(resolve: (env: Env) => Ledger) {
     const ledger = resolve(c.env);
     const { raw, filter, active } = queryFilter(c);
     const sort = querySort(c);
-    const [expenses, matchedYears, allYears] = await Promise.all([
+    const [expenses, matchedYears, allYears, days] = await Promise.all([
       ledger.listExpenses({ ...filter, limit: LIST_LIMIT, offset: 0, sort }),
       ledger.summarize("year", filter),
       active ? ledger.summarize("year", {}) : Promise.resolve([] as SummaryRow[]),
+      ledger.series(filter),
     ]);
     const matched = totalCount(matchedYears);
     return c.html(
@@ -249,6 +251,8 @@ export function createApp(resolve: (env: Env) => Ledger) {
         filter: raw,
         sort,
         notice: noticeOf(c),
+        series: bucketSeries(days, { from: filter.from, to: filter.to }),
+        nonce: c.get("cspNonce"),
       }),
     );
   });

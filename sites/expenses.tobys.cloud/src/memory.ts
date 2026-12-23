@@ -1,4 +1,5 @@
 import { TAG_ERROR, parseTag } from "./fields";
+import { daysFromExpenses } from "./series";
 import {
   LedgerError,
   compareExpenses,
@@ -157,6 +158,9 @@ export function memoryLedger(): Ledger {
         .sort((a, b) => compareExpenses(a, b, filter.sort))
         .slice(filter.offset, filter.offset + filter.limit)
         .map(copy);
+    },
+    async series(filter) {
+      return daysFromExpenses(expenses.filter((row) => matchesFilter(row, filter)));
     },
     async summarize(by, filter) {
       return summarize(by, filter);

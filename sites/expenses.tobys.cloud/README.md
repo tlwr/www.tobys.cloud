@@ -6,6 +6,8 @@ Sign-in is auth.tobys.cloud. `expenses:read` opens the site and the connector. `
 
 A tag is lowercase kebab-case, such as `kitchen` or `roof-repair`. Tags are created on their own, and an expense may have several. Names that are not already tags are rejected. Tag totals overlap: an expense with two tags is counted under each. A long expense name is clipped to 48 characters on the list, with the full name on hover. Copying the row keeps the full name.
 
+The expenses list has a bar chart of the same filter. Drag across the bars to set the dates. Each bar is a day, a week, or a month, depending on the span. Hovering a bar shows the total, the number of expenses, and the tags.
+
 The date is the day the row was logged. Amounts are stored as euro cents. Overdracht is the settled flag.
 
 `AUTH_JWT_SECRET` is the same Worker secret as the other first-party sites. It is not in git.

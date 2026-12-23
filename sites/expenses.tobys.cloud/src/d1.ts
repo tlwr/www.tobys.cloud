@@ -12,6 +12,7 @@ import {
   type SummaryBy,
   type SummaryRow,
 } from "./ledger";
+import { mergeSeries, type DaySlice, type TagSlice } from "./series";
 
 type SummaryRecord = { key: unknown; count: unknown; amount_cents: unknown };
 
@@ -42,6 +43,11 @@ export function tagsFromGroup(value: unknown): string[] {
     return [];
   }
   return normalizeTags(value.split(","));
+}
+
+function finite(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
 }
 
 function rowOf(record: ExpenseRecord): ExpenseRow {
@@ -311,6 +317,73 @@ export function d1Ledger(db: D1Database): Ledger {
         .bind(...clause.binds, filter.limit, filter.offset)
         .all<ExpenseRecord>();
       return listed.results.map(rowOf);
+    },
+    async series(filter: ExpenseFilter) {
+      const clause = where(filter);
+      // Outer tag alias is tg. where() already uses t inside its tag subquery.
+      const days = db
+        .prepare(
+          `SELECT e.spent_on AS spent_on,
+                  COUNT(*) AS count,
+                  SUM(e.amount_cents) AS amount_cents,
+                  SUM(CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM expense_tags et WHERE et.expense_id = e.id
+                  ) THEN 1 ELSE 0 END) AS untagged_count,
+                  SUM(CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM expense_tags et WHERE et.expense_id = e.id
+                  ) THEN e.amount_cents ELSE 0 END) AS untagged_cents
+           FROM expenses e
+           JOIN people p ON p.id = e.person_id
+           WHERE ${clause.sql}
+           GROUP BY e.spent_on
+           ORDER BY e.spent_on`,
+        )
+        .bind(...clause.binds)
+        .all<{
+          spent_on: unknown;
+          count: unknown;
+          amount_cents: unknown;
+          untagged_count: unknown;
+          untagged_cents: unknown;
+        }>();
+      const tags = db
+        .prepare(
+          `SELECT e.spent_on AS spent_on,
+                  tg.name AS tag,
+                  COUNT(*) AS count,
+                  SUM(e.amount_cents) AS amount_cents
+           FROM expenses e
+           JOIN people p ON p.id = e.person_id
+           JOIN expense_tags et ON et.expense_id = e.id
+           JOIN tags tg ON tg.id = et.tag_id
+           WHERE ${clause.sql}
+           GROUP BY e.spent_on, tg.name
+           ORDER BY e.spent_on, amount_cents DESC, tg.name`,
+        )
+        .bind(...clause.binds)
+        .all<{ spent_on: unknown; tag: unknown; count: unknown; amount_cents: unknown }>();
+      const [dayRows, tagRows] = await Promise.all([days, tags]);
+      const daySlices: DaySlice[] = dayRows.results.map((row) => ({
+        date: String(row.spent_on ?? ""),
+        count: finite(row.count),
+        amountCents: finite(row.amount_cents),
+        untaggedCount: finite(row.untagged_count),
+        untaggedCents: finite(row.untagged_cents),
+      }));
+      const tagSlices: TagSlice[] = [];
+      for (const row of tagRows.results) {
+        const tag = String(row.tag ?? "");
+        if (!tag) {
+          continue;
+        }
+        tagSlices.push({
+          date: String(row.spent_on ?? ""),
+          tag,
+          count: finite(row.count),
+          amountCents: finite(row.amount_cents),
+        });
+      }
+      return mergeSeries(daySlices, tagSlices);
     },
     async summarize(by: SummaryBy, filter: ExpenseFilter) {
       const clause = where(filter);

@@ -13,6 +13,18 @@ export type ExpenseRow = ExpenseInput & { id: number };
 
 export type SummaryRow = { key: string; count: number; amountCents: number };
 
+export type SeriesTag = { tag: string; count: number; amountCents: number };
+
+/** One day of the ledger. Tag amounts overlap when an expense has more than one tag. */
+export type SeriesDay = {
+  date: string;
+  count: number;
+  amountCents: number;
+  untaggedCount: number;
+  untaggedCents: number;
+  tags: SeriesTag[];
+};
+
 export type ExpenseFilter = {
   from?: string;
   to?: string;
@@ -123,6 +135,8 @@ export type Ledger = {
   deleteExpense(id: number): Promise<void>;
   getExpense(id: number): Promise<ExpenseRow | null>;
   listExpenses(filter: ListFilter): Promise<ExpenseRow[]>;
+  /** Daily totals for the filter, including the date window. */
+  series(filter: ExpenseFilter): Promise<SeriesDay[]>;
   summarize(by: SummaryBy, filter: ExpenseFilter): Promise<SummaryRow[]>;
 };
 

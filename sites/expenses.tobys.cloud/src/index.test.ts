@@ -165,6 +165,7 @@ describe("expenses site", () => {
     expect(reportsAllHtml).toContain("No tagged expenses");
     expect(reportsAllHtml).toContain("Tag totals overlap");
     expect(reportsAllHtml).toContain('name="tag"');
+    expect(reportsAllHtml).not.toContain('class="series"');
 
     const reports = await app.request("http://localhost/reports?person=Toby", { headers }, env());
     const reportHtml = await reports.text();
@@ -261,6 +262,97 @@ describe("expenses site", () => {
     expect(adminHtml).not.toContain('action="/categories"');
     expect(adminHtml).toContain("Add person");
     expect(adminHtml).toContain('action="/people"');
+  });
+
+  it("charts the ledger above the list and zooms it by date", async () => {
+    const ledger = await seedReaderLedger();
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:read"]), Origin: "http://localhost" };
+    const page = await app.request("http://localhost/expenses", { headers }, env());
+    const html = await page.text();
+    const nonce = /nonce-([a-f0-9]+)/.exec(page.headers.get("content-security-policy") ?? "")?.[1];
+    expect(nonce).toBeTruthy();
+    expect(html).toContain(`<script nonce="${nonce}">`);
+    expect(html).toContain('bar.removeAttribute("title")');
+    expect(html).not.toContain("innerHTML");
+    expect(html.indexOf('class="series"')).toBeLessThan(html.indexOf("<table"));
+    expect(html).toContain('data-base="/expenses"');
+    expect(html).toContain("Each bar is a day.");
+    expect(html).toContain("Drag across the bars to filter the list, or choose one bar.");
+    expect(html).toContain("gap: 2px");
+    expect(html).toContain('aria-label="Expenses by day"');
+    expect(html).toContain('data-from="2026-01-01"');
+    expect(html).toContain('data-from="2026-01-06"');
+    expect(html).toContain('data-from="2026-02-01"');
+    expect(html).not.toContain(">All dates<");
+    const paint = html.match(/<a class="bar"[^>]*data-from="2026-01-06"[^>]*>/)?.[0] ?? "";
+    expect(paint).toContain('href="/expenses?from=2026-01-06&amp;to=2026-01-06"');
+    expect(paint).toContain("untagged");
+    expect(paint).toContain("€19.95");
+
+    const filtered = await app.request("http://localhost/expenses?person=Toby", { headers }, env());
+    const filteredHtml = await filtered.text();
+    expect(filteredHtml).not.toContain('data-from="2026-02-01"');
+    expect(filteredHtml).toContain('data-from="2026-01-02"');
+    expect(filteredHtml).toContain('data-base="/expenses?person=Toby"');
+    expect(filteredHtml).toContain('href="/expenses?from=2026-01-01&amp;to=2026-01-01&amp;person=Toby"');
+
+    const sorted = await app.request("http://localhost/expenses?person=Toby&sort=name&order=asc", { headers }, env());
+    const sortedHtml = await sorted.text();
+    expect(sortedHtml).toContain('data-base="/expenses?person=Toby&amp;sort=name&amp;order=asc"');
+    expect(sortedHtml).toContain(
+      'href="/expenses?from=2026-01-01&amp;to=2026-01-01&amp;person=Toby&amp;sort=name&amp;order=asc"',
+    );
+
+    const zoomed = await app.request("http://localhost/expenses?from=2026-01-01&to=2026-01-31", { headers }, env());
+    const zoomedHtml = await zoomed.text();
+    expect(zoomedHtml).toContain(">All dates<");
+    expect(zoomedHtml).toContain('<a href="/expenses">All dates</a>');
+    expect(zoomedHtml).toContain('data-from="2026-01-02"');
+    expect(zoomedHtml).toContain('href="/expenses?from=2026-01-02&amp;to=2026-01-02"');
+    expect(zoomedHtml).toContain("Paint");
+    expect(zoomedHtml).toContain("Brush");
+    expect(zoomedHtml).not.toContain("Seeds");
+
+    const kept = await app.request(
+      "http://localhost/expenses?person=Toby&from=2026-01-01&to=2026-01-06",
+      { headers },
+      env(),
+    );
+    const keptHtml = await kept.text();
+    expect(keptHtml).toContain('<a href="/expenses?person=Toby">All dates</a>');
+    expect(keptHtml).not.toContain("Seeds");
+
+    const outside = await app.request("http://localhost/expenses?from=2026-06-01&to=2026-06-30", { headers }, env());
+    const outsideHtml = await outside.text();
+    expect(outsideHtml).not.toContain('class="series"');
+    expect(outsideHtml).toContain("No expenses in these dates.");
+    expect(outsideHtml).toContain(">All dates<");
+    expect(outsideHtml).not.toContain("<script");
+
+    const empty = appFor(memoryLedger());
+    const emptyPage = await empty.request("http://localhost/expenses", { headers }, env());
+    expect(await emptyPage.text()).not.toContain('class="series"');
+
+    const tagged = memoryLedger();
+    await tagged.addPerson("Toby");
+    await tagged.addTag("kitchen");
+    await tagged.addTag("roof-repair");
+    await tagged.addExpense({
+      spentOn: "2026-01-06",
+      name: "Lamp",
+      amountCents: 1250,
+      person: "Toby",
+      settled: true,
+      tags: ["kitchen", "roof-repair"],
+    });
+    const taggedPage = await appFor(tagged).request("http://localhost/expenses", { headers }, env());
+    const taggedHtml = await taggedPage.text();
+    const lamp = taggedHtml.match(/<a class="bar"[^>]*data-from="2026-01-06"[^>]*>/)?.[0] ?? "";
+    expect(lamp).toContain("Tags overlap.");
+    expect(lamp).toContain("kitchen · 1 · €12.50");
+    expect(lamp).toContain("roof-repair · 1 · €12.50");
+    expect(lamp).not.toContain("untagged");
   });
 
   it("lets a writer correct and delete an expense", async () => {
