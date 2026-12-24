@@ -30,7 +30,7 @@
       "name": "auth.tobys.cloud",
       "path": "sites/auth.tobys.cloud",
       "depends": ["auth-client", "ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -38,7 +38,7 @@
       "name": "www.toby.codes",
       "path": "sites/www.toby.codes",
       "depends": ["auth-client", "static-asset-path", "ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -46,7 +46,7 @@
       "name": "jasmijnvink.com",
       "path": "sites/jasmijnvink.com",
       "depends": ["auth-client", "static-asset-path"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -54,7 +54,7 @@
       "name": "utilityroom.club",
       "path": "sites/utilityroom.club",
       "depends": ["auth-client"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci --legacy-peer-deps --ignore-scripts",
       "ci": ["lint", "typecheck", "build", "test"]
     },
@@ -62,7 +62,7 @@
       "name": "vink.club",
       "path": "sites/vink.club",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -70,7 +70,7 @@
       "name": "assets.tobys.cloud",
       "path": "sites/assets.tobys.cloud",
       "depends": ["static-asset-path"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -78,7 +78,7 @@
       "name": "mischiefs",
       "path": "sites/mischiefs",
       "depends": ["static-asset-path"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -86,7 +86,7 @@
       "name": "nines",
       "path": "sites/nines",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck"]
     },
@@ -94,7 +94,7 @@
       "name": "page-404",
       "path": "sites/page-404",
       "depends": ["ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck"]
     },
@@ -102,7 +102,7 @@
       "name": "pom",
       "path": "sites/pom",
       "depends": ["ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -110,7 +110,7 @@
       "name": "what-is-my-ip",
       "path": "sites/what-is-my-ip",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -118,7 +118,7 @@
       "name": "issues-discord",
       "path": "sites/issues-discord",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -126,7 +126,7 @@
       "name": "erg.tobys.cloud",
       "path": "sites/erg.tobys.cloud",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -134,7 +134,7 @@
       "name": "search.tobys.cloud",
       "path": "sites/search.tobys.cloud",
       "depends": ["ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -142,7 +142,7 @@
       "name": "logs-ingest.tobys.cloud",
       "path": "sites/logs-ingest.tobys.cloud",
       "depends": [],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     },
@@ -150,7 +150,7 @@
       "name": "expenses.tobys.cloud",
       "path": "sites/expenses.tobys.cloud",
       "depends": ["auth-client", "ui"],
-      "node": "20",
+      "node": "22",
       "install": "npm ci",
       "ci": ["typecheck", "test"]
     }
