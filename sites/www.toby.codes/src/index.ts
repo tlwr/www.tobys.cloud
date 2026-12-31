@@ -1,4 +1,5 @@
 import { originAllowed } from "@tobys/auth-client";
+import { servePwaAsset } from "@tobys/ui";
 import { isStaticAssetPath } from "../../../packages/static-asset-path/index";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
@@ -20,6 +21,7 @@ import {
 import { applySecurityHeaders } from "./headers";
 import type { Env } from "./env";
 import { isValidTag, parsePost } from "./frontmatter";
+import { PWA_ASSETS } from "./pwa-assets";
 import {
   INDEX_HTML,
   adminIndexHtml,
@@ -62,6 +64,13 @@ app.use(
       originAllowed("toby-codes", origin, new URL(c.req.url).origin),
   }),
 );
+app.use("*", async (c, next) => {
+  const asset = servePwaAsset(c.req.path, c.req.method, PWA_ASSETS);
+  if (asset) {
+    return asset;
+  }
+  await next();
+});
 app.use("*", defaultPrivateCache);
 app.use("*", async (c, next) => {
   const nonce = crypto.randomUUID().replace(/-/g, "");

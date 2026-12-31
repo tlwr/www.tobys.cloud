@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
- * Rasterise home-screen icons from each site's SVG source.
+ * Rasterise home-screen letter icons.
  *
+ *   python3 -m pip install fonttools brotli
  *   npm install --prefix /tmp/tobys-icons @resvg/resvg-js sharp
  *   RESVG_MODULE=/tmp/tobys-icons/node_modules/@resvg/resvg-js \
  *   SHARP_MODULE=/tmp/tobys-icons/node_modules/sharp \
  *   node tools/render-icons.mjs
  *
- * Writes opaque PNGs next to the site, a maskable SVG, the web app manifest,
- * and src/pwa-assets.ts so Workers can serve the files without an assets binding.
+ * Letters are Alas Black outlines. The font file stays out of git;
+ * `just fonts-pull` or ALAS_FONT supplies it for rendering.
  */
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,9 +38,7 @@ const { Resvg } = loadModule(
     path.join(root, "tools/node_modules/@resvg/resvg-js"),
     "/tmp/tobys-icons/node_modules/@resvg/resvg-js",
   ],
-  "Install @resvg/resvg-js and set RESVG_MODULE, e.g.\n" +
-    "  npm install --prefix /tmp/tobys-icons @resvg/resvg-js sharp\n" +
-    "  RESVG_MODULE=/tmp/tobys-icons/node_modules/@resvg/resvg-js node tools/render-icons.mjs",
+  "Install @resvg/resvg-js and set RESVG_MODULE.",
 );
 const sharp = loadModule(
   "SHARP_MODULE",
@@ -52,6 +52,7 @@ const sharp = loadModule(
 const SITES = [
   {
     dir: "sites/expenses.tobys.cloud",
+    letter: "€",
     name: "Expenses",
     shortName: "Expenses",
     startUrl: "/expenses",
@@ -59,7 +60,17 @@ const SITES = [
     theme: "#f2f0ec",
   },
   {
+    dir: "sites/www.toby.codes",
+    letter: "T",
+    name: "Toby Lorne",
+    shortName: "Toby",
+    startUrl: "/",
+    background: "#f2f0ec",
+    theme: "#f2f0ec",
+  },
+  {
     dir: "sites/pom",
+    letter: "P",
     name: "pom",
     shortName: "pom",
     startUrl: "/",
@@ -68,6 +79,7 @@ const SITES = [
   },
   {
     dir: "sites/search.tobys.cloud",
+    letter: "S",
     name: "search",
     shortName: "search",
     startUrl: "/",
@@ -76,6 +88,7 @@ const SITES = [
   },
   {
     dir: "sites/utilityroom.club",
+    letter: "U",
     name: "utilityroom.club",
     shortName: "utilityroom",
     startUrl: "/",
@@ -85,6 +98,7 @@ const SITES = [
   },
   {
     dir: "sites/erg.tobys.cloud",
+    letter: "E",
     name: "erg",
     shortName: "erg",
     startUrl: "/",
@@ -93,27 +107,18 @@ const SITES = [
   },
 ];
 
+function letterSvg(letter, inset) {
+  return execFileSync("python3", [path.join(root, "tools/letter-icon.py"), letter, String(inset)], {
+    encoding: "utf8",
+  });
+}
+
 async function renderPng(svg, size) {
   const resvg = new Resvg(svg, {
     fitTo: { mode: "width", value: size },
-    background: "#111111",
+    background: "#f2f0ec",
   });
-  // iOS composites transparent pixels against an unknown fill, so write RGB.
-  return sharp(resvg.render().asPng()).flatten({ background: "#111111" }).removeAlpha().png().toBuffer();
-}
-
-function maskableSvg(svg) {
-  const inner = svg
-    .replace(/^[\s\S]*?<svg[^>]*>/, "")
-    .replace(/<\/svg>\s*$/, "")
-    .replace(/<rect width="512" height="512" fill="#111111"\/>/, "");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#111111"/>
-  <g transform="translate(64 64) scale(0.75)">
-${inner.trim()}
-  </g>
-</svg>
-`;
+  return sharp(resvg.render().asPng()).flatten({ background: "#f2f0ec" }).removeAlpha().png().toBuffer();
 }
 
 function manifestFor(site) {
@@ -178,8 +183,9 @@ function write(file, data) {
 
 for (const site of SITES) {
   const dir = path.join(root, site.dir);
-  const svg = fs.readFileSync(path.join(dir, "icons/icon.svg"), "utf8");
-  const masked = maskableSvg(svg);
+  const svg = letterSvg(site.letter, 0.18);
+  const masked = letterSvg(site.letter, 0.28);
+  write(path.join(dir, "icons/icon.svg"), svg);
   write(path.join(dir, "icons/icon-maskable.svg"), masked);
 
   const apple = await renderPng(svg, 180);
@@ -209,5 +215,5 @@ for (const site of SITES) {
     },
   };
   write(path.join(dir, "src/pwa-assets.ts"), assetsModule(assets, Boolean(site.prettier)));
-  console.log(`rendered ${site.dir}`);
+  console.log(`rendered ${site.dir} (${site.letter})`);
 }
