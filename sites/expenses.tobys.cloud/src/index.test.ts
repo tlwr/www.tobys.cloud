@@ -602,4 +602,36 @@ describe("expenses site", () => {
     expect(response.headers.get("allow")).toBe("POST");
     expect(response.headers.get("location")).toBeNull();
   });
+
+  it("serves home-screen icons and the manifest without a session", async () => {
+    const app = appFor(memoryLedger());
+    const icon = await app.request("/apple-touch-icon.png", {}, env());
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/png");
+    expect(icon.headers.get("cache-control")).toBe("public, max-age=86400");
+    const bytes = new Uint8Array(await icon.arrayBuffer());
+    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const manifest = await app.request("/manifest.webmanifest", {}, env());
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("content-type")).toContain("application/manifest+json");
+    expect(await manifest.json()).toMatchObject({
+      name: "Expenses",
+      short_name: "Expenses",
+      display: "standalone",
+      start_url: "/expenses",
+    });
+  });
+
+  it("marks the ledger pages as a standalone home-screen app", async () => {
+    const ledger = await seedReaderLedger();
+    const app = appFor(ledger);
+    const headers = { Cookie: await cookie(["expenses:read"]), Origin: "http://localhost" };
+    const page = await app.request("http://localhost/expenses", { headers }, env());
+    const html = await page.text();
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).toContain('apple-mobile-web-app-title" content="Expenses"');
+    expect(html).toContain('rel="manifest"');
+    expect(html).toContain('rel="apple-touch-icon"');
+  });
 });

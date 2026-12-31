@@ -66,6 +66,30 @@ describe("pom", () => {
     expect(await res.text()).toBe("Not found");
   });
 
+  it("serves the home-screen manifest and icon", async () => {
+    const manifest = await worker.fetch(
+      new Request("https://pom.tobys.cloud/manifest.webmanifest"),
+    );
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("content-type")).toContain(
+      "application/manifest+json",
+    );
+    expect(await manifest.json()).toMatchObject({
+      short_name: "pom",
+      display: "standalone",
+    });
+    const icon = await worker.fetch(
+      new Request("https://pom.tobys.cloud/apple-touch-icon.png"),
+    );
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/png");
+    const html = await (
+      await worker.fetch(new Request("https://pom.tobys.cloud/"))
+    ).text();
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).toContain('apple-mobile-web-app-title" content="pom"');
+  });
+
   it("rejects a POST to / that is not a form", async () => {
     const res = await worker.fetch(
       new Request("https://pom.tobys.cloud/", {

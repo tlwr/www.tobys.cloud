@@ -45,6 +45,8 @@ describe("public pages", () => {
     expect(home.headers.get("content-security-policy")).toContain(
       "form-action 'self' https://search.tobys.cloud",
     );
+    expect(homeHtml).toContain("viewport-fit=cover");
+    expect(homeHtml).toContain('apple-mobile-web-app-title" content="Toby"');
     expect(homeHtml).not.toContain('href="/work"');
     expect(homeHtml).not.toContain("work-grafana-power-usage");
 
@@ -235,6 +237,19 @@ describe("post routes", () => {
       expect(await res.text()).toContain("404");
     }
     expect(fetched).toEqual([]);
+  });
+
+  it("serves the home-screen icon and manifest", async () => {
+    const icon = await app.request("/apple-touch-icon.png", {}, env());
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/png");
+    expect(icon.headers.get("cache-control")).toBe("public, max-age=86400");
+    const manifest = await app.request("/manifest.webmanifest", {}, env());
+    expect(manifest.status).toBe(200);
+    expect(await manifest.json()).toMatchObject({
+      short_name: "Toby",
+      display: "standalone",
+    });
   });
 
   it("returns the CSRF 403 for an unsafe request with no origin", async () => {

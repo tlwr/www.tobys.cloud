@@ -1,4 +1,4 @@
-import { stylesheetLink } from "@tobys/ui";
+import { pwaHead, PWA_VIEWPORT, stylesheetLink } from "@tobys/ui";
 
 export const HTMX_SCRIPT = `\n    <script src="https://cdnjs.cloudflare.com/ajax/libs/htmx/1.9.12/htmx.min.js" integrity="sha512-JvpjarJlOl4sW26MnEb3IdSAcGdeTeOaAlu2gUZtfFrRgnChdzELOZKl0mN6ZvI0X+xiX5UMvxjK2Rx2z/fliw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>`;
 
@@ -36,10 +36,10 @@ export function layout(
 <html lang="en-GB">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="${PWA_VIEWPORT}">
     <meta name="robots" content="${robots}">
+    ${pwaHead({ shortTitle: "Toby", themeLight: "#f2f0ec", themeDark: "#111111" })}
     ${stylesheetLink()}
-    <link rel="icon" href="https://assets.tobys.cloud/favicon.ico">
     <title>Toby Lorne</title>
     <style>
       nav.site-nav {

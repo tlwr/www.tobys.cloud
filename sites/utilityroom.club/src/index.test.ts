@@ -50,6 +50,32 @@ describe('Utility Room Club', () => {
       expect(html).toContain('🌙')
     })
 
+    it('serves home-screen icons and marks the page as a web app', async () => {
+      const response = await mf.dispatchFetch('http://localhost/')
+      const html = await response.text()
+      expect(html).toContain('viewport-fit=cover')
+      expect(html).toContain('apple-mobile-web-app-title')
+      expect(html).toContain('utilityroom')
+      expect(html).toContain('/manifest.webmanifest')
+      const manifest = await mf.dispatchFetch(
+        'http://localhost/manifest.webmanifest',
+      )
+      expect(manifest.status).toBe(200)
+      expect(manifest.headers.get('content-type')).toContain(
+        'application/manifest+json',
+      )
+      expect(manifest.headers.get('cache-control')).toBe(
+        'public, max-age=86400',
+      )
+      const body = (await manifest.json()) as { short_name: string }
+      expect(body.short_name).toBe('utilityroom')
+      const icon = await mf.dispatchFetch(
+        'http://localhost/apple-touch-icon.png',
+      )
+      expect(icon.status).toBe(200)
+      expect(icon.headers.get('content-type')).toBe('image/png')
+    })
+
     it('renders with dark theme when cookie is dark', async () => {
       const response = await mf.dispatchFetch('http://localhost/', {
         headers: { Cookie: 'theme=dark' },

@@ -72,6 +72,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("erg home screen", () => {
+  it("serves the landing page and install assets", async () => {
+    const home = await worker.fetch(new Request("https://erg.tobys.cloud/"));
+    expect(home.status).toBe(200);
+    const html = await home.text();
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).toContain('apple-mobile-web-app-title" content="erg"');
+    const manifest = await worker.fetch(
+      new Request("https://erg.tobys.cloud/manifest.webmanifest"),
+    );
+    expect(manifest.status).toBe(200);
+    expect(await manifest.json()).toMatchObject({
+      short_name: "erg",
+      display: "standalone",
+    });
+    const icon = await worker.fetch(
+      new Request("https://erg.tobys.cloud/apple-touch-icon.png"),
+    );
+    expect(icon.headers.get("content-type")).toBe("image/png");
+    expect(icon.headers.get("cache-control")).toBe("public, max-age=86400");
+  });
+});
+
 describe("erg mcp", () => {
   it("publishes protected resource metadata", async () => {
     const res = await worker.fetch(
