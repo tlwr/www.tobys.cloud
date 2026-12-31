@@ -1,4 +1,6 @@
+import { servePwaAsset } from "@tobys/ui";
 import { configured, type Env } from "./env";
+import { PWA_ASSETS } from "./pwa-assets";
 import { page } from "./page";
 import { searchDocuments, TurbopufferError } from "./turbopuffer";
 
@@ -33,6 +35,11 @@ const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    const pwa = servePwaAsset(pathname, request.method, PWA_ASSETS);
+    if (pwa) {
+      return pwa;
+    }
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text(404, "Not found");

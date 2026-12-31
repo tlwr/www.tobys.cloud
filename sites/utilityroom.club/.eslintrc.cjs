@@ -61,6 +61,7 @@ module.exports = {
       typescript: true,
     },
   },
+  ignorePatterns: ['src/pwa-assets.ts'],
   overrides: [
     {
       files: ['**/*.test.ts', '**/*.test.tsx'],

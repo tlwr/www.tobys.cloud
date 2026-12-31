@@ -1,4 +1,4 @@
-import { flash, nav, siteHeader, stylesheetLink } from "@tobys/ui";
+import { flash, nav, pwaHead, PWA_VIEWPORT, siteHeader, stylesheetLink } from "@tobys/ui";
 import { CHART_SCRIPT } from "./chart";
 import { formatAmountInput, formatEuros } from "./fields";
 import {
@@ -72,8 +72,9 @@ function layout(opts: {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="${PWA_VIEWPORT}">
   <title>Expenses</title>
+  ${pwaHead({ shortTitle: "Expenses", themeLight: "#f2f0ec", themeDark: "#111111" })}
   ${stylesheetLink()}
   <style>
     .wrap { max-width: min(88rem, 96vw); margin: 0 auto; padding: 2rem 1rem; overflow-x: auto; }

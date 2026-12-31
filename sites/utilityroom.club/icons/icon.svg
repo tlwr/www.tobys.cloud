@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Orthogonal plant-room pipes and a turquoise valve. -->
+  <rect width="512" height="512" fill="#111111"/>
+  <rect x="40" y="40" width="432" height="432" fill="none" stroke="#22b197" stroke-width="16"/>
+  <rect x="88" y="120" width="336" height="36" fill="#c97339"/>
+  <rect x="88" y="238" width="336" height="36" fill="#f3ac6c"/>
+  <rect x="88" y="356" width="336" height="36" fill="#c97339"/>
+  <rect x="120" y="120" width="36" height="272" fill="#c97339"/>
+  <rect x="356" y="120" width="36" height="272" fill="#c97339"/>
+  <rect x="220" y="214" width="72" height="84" fill="#22b197"/>
+  <rect x="244" y="190" width="24" height="132" fill="#f2f0ec"/>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Square pomodoro: tomato body, calyx, and stem. -->
+  <rect width="512" height="512" fill="#111111"/>
+  <rect x="40" y="40" width="432" height="432" fill="none" stroke="#22b197" stroke-width="16"/>
+  <rect x="136" y="176" width="240" height="240" fill="#c3402e"/>
+  <rect x="168" y="208" width="40" height="40" fill="#f2f0ec"/>
+  <rect x="232" y="112" width="48" height="64" fill="#1a332c"/>
+  <rect x="136" y="144" width="80" height="40" fill="#84ba81"/>
+  <rect x="296" y="144" width="80" height="40" fill="#84ba81"/>
+  <rect x="216" y="136" width="80" height="48" fill="#84ba81"/>
+</svg>

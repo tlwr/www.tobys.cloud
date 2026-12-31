@@ -1,13 +1,14 @@
-import { stylesheetLink } from "@tobys/ui";
+import { pwaHead, PWA_VIEWPORT, servePwaAsset, stylesheetLink } from "@tobys/ui";
+import { PWA_ASSETS } from "./pwa-assets";
 
 const baseTemplate = [
   `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="${PWA_VIEWPORT}">
+    ${pwaHead({ shortTitle: "pom", themeLight: "#f2f0ec", themeDark: "#111111" })}
     ${stylesheetLink()}
-    <link rel="icon" href="https://assets.tobys.cloud/favicon.ico">
     <title>pom.tobys.cloud</title>
   </head>
 
@@ -135,6 +136,10 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
+    const pwa = servePwaAsset(pathname, request.method, PWA_ASSETS);
+    if (pwa) {
+      return pwa;
+    }
 
     if (request.method === "POST") {
       if (pathname !== "/") return plain(404, "Not found");

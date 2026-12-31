@@ -18,6 +18,7 @@ import { getCookie } from 'hono/cookie'
 import { marked } from 'marked'
 import render from 'preact-render-to-string'
 import { ComponentChildren } from 'preact'
+import servePwaAsset from './pwa'
 import { ProjectSchema } from './schemas/project'
 
 type Bindings = {
@@ -58,7 +59,34 @@ function Layout({
     <html lang="en">
       <head>
         <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+        />
+        <meta
+          name="theme-color"
+          content="#ffffff"
+          media="(prefers-color-scheme: light)"
+        />
+        <meta
+          name="theme-color"
+          content="#1a1a1a"
+          media="(prefers-color-scheme: dark)"
+        />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="utilityroom" />
+        <meta
+          name="apple-mobile-web-app-status-bar-style"
+          content="black-translucent"
+        />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <link
+          rel="apple-touch-icon"
+          sizes="180x180"
+          href="/apple-touch-icon.png"
+        />
         <title>{title}</title>
         <script src="https://unpkg.com/htmx.org@1.9.12" />
         <style>
@@ -77,7 +105,7 @@ function Layout({
             --button-text: ${theme === 'dark' ? '#1a1a1a' : '#ffffff'};
             --input-bg: ${theme === 'dark' ? '#333333' : '#ffffff'};
           }
-          body { font-family: 'DIN 1451 Std', sans-serif; max-width: 800px; margin: 0 auto; padding: 10px; background-color: var(--bg-color); color: var(--text-color); }
+          body { font-family: 'DIN 1451 Std', sans-serif; max-width: 800px; margin: 0 auto; padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); background-color: var(--bg-color); color: var(--text-color); }
           h1 { color: var(--text-color); text-transform: uppercase; }
           .project { margin: 10px 0; padding: 10px; border: 1px solid var(--border-color); border-radius: 1px; background-color: var(--bg-color); }
           a { text-decoration: none; color: var(--link-color); }
@@ -171,6 +199,10 @@ function Layout({
                 toggle.textContent = theme === 'dark' ? '☀️' : '🌙';
                 toggle.setAttribute('aria-label', 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' theme');
               }
+              const themeColor = theme === 'dark' ? '#1a1a1a' : '#ffffff';
+              document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+                meta.setAttribute('content', themeColor);
+              });
             }
 
             // Initialize theme
@@ -278,6 +310,14 @@ Layout.defaultProps = {
 }
 
 const app = new Hono<{ Bindings: Bindings }>()
+
+app.use('*', async (c, next) => {
+  const pwa = servePwaAsset(c.req.path, c.req.method)
+  if (pwa) {
+    return pwa
+  }
+  await next()
+})
 
 app.use('*', cors())
 app.use('*', logger())

@@ -1,4 +1,4 @@
-import { button, flash, siteHeader, stylesheetLink } from "@tobys/ui";
+import { button, flash, pwaHead, PWA_VIEWPORT, siteHeader, stylesheetLink } from "@tobys/ui";
 import { isPublicPostUrl } from "./documents";
 import type { SearchHit } from "./turbopuffer";
 
@@ -39,9 +39,9 @@ export function page(options: {
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="${PWA_VIEWPORT}">
+    ${pwaHead({ shortTitle: "search", themeLight: "#f2f0ec", themeDark: "#111111" })}
     ${stylesheetLink()}
-    <link rel="icon" href="https://assets.tobys.cloud/favicon.ico">
     <title>search</title>
   </head>
   <body>

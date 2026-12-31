@@ -43,7 +43,27 @@ describe("search page", () => {
     expect(html).toContain("https://assets.tobys.cloud/v1/toby.css");
     expect(html).toContain('name="q"');
     expect(html).toContain("www.toby.codes/posts");
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).toContain('apple-mobile-web-app-title" content="search"');
     expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("serves the home-screen manifest and icon", async () => {
+    const manifest = await worker.fetch(
+      new Request("https://search.tobys.cloud/manifest.webmanifest"),
+      env(),
+    );
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(await manifest.json()).toMatchObject({
+      short_name: "search",
+      display: "standalone",
+    });
+    const icon = await worker.fetch(
+      new Request("https://search.tobys.cloud/apple-touch-icon.png"),
+      env(),
+    );
+    expect(icon.headers.get("content-type")).toBe("image/png");
   });
 
   it("escapes the query and renders a hit", async () => {

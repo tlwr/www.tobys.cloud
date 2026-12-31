@@ -7,6 +7,7 @@ import {
   handleCallback,
   originAllowed,
 } from "@tobys/auth-client";
+import { servePwaAsset } from "@tobys/ui";
 import { Hono, type Context } from "hono";
 import { csrf } from "hono/csrf";
 import { d1Ledger } from "./d1";
@@ -32,6 +33,7 @@ import {
   type SummaryRow,
 } from "./ledger";
 import { handleMcp, protectedResourceMetadata } from "./mcp";
+import { PWA_ASSETS } from "./pwa-assets";
 import { bucketSeries } from "./series";
 
 const NOTICES: Record<string, string> = {
@@ -167,8 +169,17 @@ export function createApp(resolve: (env: Env) => Ledger) {
     const nonce = crypto.randomUUID().replace(/-/g, "");
     c.set("cspNonce", nonce);
     await next();
-    c.header("Cache-Control", "private, no-store");
+    if (!(c.req.path in PWA_ASSETS)) {
+      c.header("Cache-Control", "private, no-store");
+    }
     applySecurityHeaders(c, nonce);
+  });
+  app.use("*", async (c, next) => {
+    const asset = servePwaAsset(c.req.path, c.req.method, PWA_ASSETS);
+    if (asset) {
+      return asset;
+    }
+    await next();
   });
 
   app.get("/health", (c) => c.text("healthy"));
