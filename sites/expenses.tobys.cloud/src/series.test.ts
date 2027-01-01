@@ -19,7 +19,7 @@ function plus(iso: string, days: number): string {
 }
 
 function row(id: number, spentOn: string, amountCents: number, tags: string[] = []): ExpenseRow {
-  return { id, spentOn, name: "Item", amountCents, person: "Toby", settled: true, tags };
+  return { id, spentOn, name: "Item", amountCents, person: "Toby", settled: true, tags, metadata: {} };
 }
 
 describe("expense series", () => {

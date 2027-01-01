@@ -1,4 +1,10 @@
 import { TAG_ERROR, parseTag } from "./fields";
+import {
+  METADATA_ERROR,
+  copyMetadata,
+  parseMetadata,
+  sameSourceTransaction,
+} from "./metadata";
 import { daysFromExpenses } from "./series";
 import {
   LedgerError,
@@ -65,8 +71,35 @@ export function memoryLedger(): Ledger {
     };
   }
 
+  function requireMetadata(value: ExpenseInput["metadata"], fallback: ExpenseRow["metadata"]) {
+    if (value === undefined) {
+      return copyMetadata(fallback);
+    }
+    const parsed = parseMetadata(value);
+    if (!parsed) {
+      throw new LedgerError("invalid_metadata", METADATA_ERROR);
+    }
+    return parsed;
+  }
+
+  function duplicateOf(metadata: ExpenseRow["metadata"], exceptId?: number): ExpenseRow | undefined {
+    return expenses.find((row) => row.id !== exceptId && sameSourceTransaction(row.metadata, metadata));
+  }
+
+  function rejectDuplicate(metadata: ExpenseRow["metadata"], exceptId?: number) {
+    const existing = duplicateOf(metadata, exceptId);
+    if (!existing) {
+      return;
+    }
+    throw new LedgerError(
+      "duplicate_source_transaction",
+      `Duplicate source transaction. Expense ${existing.id} already has this source transaction.`,
+      existing.id,
+    );
+  }
+
   function copy(row: ExpenseRow): ExpenseRow {
-    return { ...row, tags: [...row.tags] };
+    return { ...row, tags: [...row.tags], metadata: copyMetadata(row.metadata) };
   }
 
   function addGroup(groups: Map<string, SummaryRow>, key: string, row: ExpenseRow) {
@@ -126,7 +159,9 @@ export function memoryLedger(): Ledger {
     },
     async addExpense(input) {
       const resolved = resolve(input);
-      const row: ExpenseRow = { ...resolved, id: nextId, tags: [...resolved.tags] };
+      const metadata = requireMetadata(input.metadata, {});
+      rejectDuplicate(metadata);
+      const row: ExpenseRow = { ...resolved, id: nextId, tags: [...resolved.tags], metadata };
       nextId += 1;
       expenses.push(row);
       return copy(row);
@@ -137,7 +172,9 @@ export function memoryLedger(): Ledger {
         throw new LedgerError("not_found", "Expense not found.");
       }
       const resolved = resolve(input);
-      const row: ExpenseRow = { ...resolved, id, tags: [...resolved.tags] };
+      const metadata = requireMetadata(input.metadata, expenses[index].metadata);
+      rejectDuplicate(metadata, id);
+      const row: ExpenseRow = { ...resolved, id, tags: [...resolved.tags], metadata };
       expenses[index] = row;
       return copy(row);
     },

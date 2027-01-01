@@ -365,6 +365,7 @@ describe("expenses site", () => {
       person: "Toby",
       settled: true,
       tags: [],
+      metadata: { source: "manual", "synci.io/account-id": "acc-1" },
     });
     const app = appFor(ledger);
     const headers = { Cookie: await cookie(["expenses:write"]), Origin: "http://localhost" };
@@ -403,6 +404,11 @@ describe("expenses site", () => {
     expect(editHtml).toContain('href="/expenses"');
     expect(editHtml).toContain('class="wrap"');
     expect(editHtml).toContain('class="control"');
+    expect(editHtml).toContain("<h2>Metadata</h2>");
+    expect(editHtml).toContain('class="data meta"');
+    expect(editHtml).toContain('<td class="key">source</td><td>manual</td>');
+    expect(editHtml).toContain('<td class="key">synci.io/account-id</td><td>acc-1</td>');
+    expect(editHtml).toContain("text-transform: none");
     const updated = await app.request(`http://localhost/expenses/${saved.id}`, {
       method: "POST",
       headers,
@@ -419,6 +425,7 @@ describe("expenses site", () => {
       name: "Lamp",
       amountCents: 1000,
       settled: false,
+      metadata: { source: "manual", "synci.io/account-id": "acc-1" },
     });
     const removed = await app.request(`http://localhost/expenses/${saved.id}/delete`, {
       method: "POST",

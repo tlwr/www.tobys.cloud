@@ -118,6 +118,14 @@ function layout(opts: {
       color: transparent;
     }
     table.data tbody tr:hover .name .full { color: transparent; }
+    table.meta { margin: 1.5rem 0 1rem; }
+    table.meta th,
+    table.meta td {
+      text-transform: none;
+      letter-spacing: 0;
+      white-space: normal;
+    }
+    table.meta td.key { color: var(--muted); width: 40%; }
     figure.series {
       position: relative;
       margin: 0 0 1.5rem;
@@ -639,6 +647,23 @@ export function reportsHtml(opts: {
   });
 }
 
+function metadataTable(metadata: ExpenseRow["metadata"]): string {
+  const keys = Object.keys(metadata).sort((a, b) => a.localeCompare(b));
+  const rows = keys.length
+    ? keys
+        .map(
+          (key) =>
+            `<tr><td class="key">${escapeHtml(key)}</td><td>${escapeHtml(metadata[key] ?? "")}</td></tr>`,
+        )
+        .join("")
+    : `<tr><td colspan="2">None</td></tr>`;
+  return `<h2>Metadata</h2>
+    <table class="data meta">
+      <thead><tr><th>Key</th><th>Value</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
 export function editHtml(opts: {
   email: string;
   expense: ExpenseRow;
@@ -651,6 +676,7 @@ export function editHtml(opts: {
       ${expenseFields(opts.expense, opts.people, opts.tags)}
       ${control(`<button class="btn btn-primary" type="submit">Save</button>`)}
     </form>
+    ${metadataTable(opts.expense.metadata)}
     <form method="post" action="/expenses/${opts.expense.id}/delete">
       ${control(`<button class="btn" type="submit">Delete</button>`)}
     </form>
