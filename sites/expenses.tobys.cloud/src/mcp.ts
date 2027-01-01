@@ -1,5 +1,14 @@
 import { TAGS_ERROR, TAG_ERROR, cleanExpenseName, cleanLabel, formatAmountInput, parseAmount, parseDate, parseSettled, parseTag } from "./fields";
 import { LedgerError, type ExpenseFilter, type ExpenseRow, type Ledger, type SummaryBy } from "./ledger";
+import {
+  METADATA_ERROR,
+  METADATA_PATCH_ERROR,
+  SELECTOR_ERROR,
+  applyMetadataPatch,
+  parseMetadata,
+  parseMetadataPatch,
+  parseSelector,
+} from "./metadata";
 
 export const MCP_RESOURCE = "https://expenses.tobys.cloud/mcp";
 
@@ -7,7 +16,7 @@ type Jwk = JsonWebKey & { kid?: string; alg?: string };
 
 export type Caller = { email: string; write: boolean };
 
-type ToolResult = { text: string; isError?: boolean };
+type ToolResult = { text: string; isError?: boolean; structuredContent?: Record<string, unknown> };
 
 export type McpEnv = { AUTH_ISSUER?: string };
 
@@ -18,7 +27,10 @@ const INSTRUCTIONS = [
   "person must already exist. Use list_people, then add_person.",
   "Tags are optional. A tag must already exist and be lowercase kebab-case. Use list_tags, then add_tag. add_expense and update_expense do not create tags.",
   "Sending tags on update_expense replaces the whole set. An empty array clears the tags. Omitting tags leaves them unchanged.",
+  "metadata is a flat map of Kubernetes-style labels to strings. add_expense accepts it. update_expense merge-patches it: a null value deletes that key, other keys are set, and keys you omit stay. This is not a full replace.",
+  "Expected metadata keys include source (synci, ing-csv, or manual), synci.io/transaction-id, and synci.io/account-id. A second row with the same source and synci.io/transaction-id is rejected as a duplicate source transaction.",
   "list_expenses and summarize_expenses accept tags. Every listed tag must match.",
+  "list_expenses accepts selector, a Kubernetes equality label selector such as source=synci or synci.io/transaction-id=abc. Comma-separated terms are ANDed. != and a bare key (exists) are also accepted.",
   "summarize_expenses by tag counts an expense under each of its tags, so those totals overlap and are not a sum of the ledger.",
   "settled is the overdracht flag and defaults to true.",
   "update_expense changes only the fields you send.",
@@ -29,7 +41,7 @@ const READ_TOOLS = [
   {
     name: "list_expenses",
     description:
-      "List expenses, newest first. Filter with from, to (YYYY-MM-DD), person, and tags. Every tag must match.",
+      "List expenses, newest first. Filter with from, to (YYYY-MM-DD), person, tags, and selector. Every tag must match. selector is a Kubernetes equality label selector on metadata.",
     inputSchema: {
       type: "object",
       properties: {
@@ -40,6 +52,11 @@ const READ_TOOLS = [
           type: "array",
           items: { type: "string" },
           description: "Existing lowercase kebab-case tags. Every tag must match.",
+        },
+        selector: {
+          type: "string",
+          description:
+            "Kubernetes equality selector on metadata. Examples: source=synci, synci.io/transaction-id=abc, source=synci,synci.io/account-id=xyz. != and a bare key are accepted. Comma-separated terms are ANDed.",
         },
         limit: { type: "number", description: "1 to 100. Default 50." },
         offset: { type: "number" },
@@ -72,7 +89,7 @@ const READ_TOOLS = [
   },
   {
     name: "get_expense",
-    description: "Read one expense by id.",
+    description: "Read one expense by id, including its metadata map.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "number" } },
@@ -98,7 +115,8 @@ const READ_TOOLS = [
 const WRITE_TOOLS = [
   {
     name: "add_expense",
-    description: "Add one expense. The person, and any tags, must already exist.",
+    description:
+      "Add one expense. The person, and any tags, must already exist. Optional metadata is a flat string map. A duplicate source plus synci.io/transaction-id is rejected.",
     inputSchema: {
       type: "object",
       properties: {
@@ -112,6 +130,12 @@ const WRITE_TOOLS = [
           description: "Existing lowercase kebab-case tags. Defaults to none.",
         },
         settled: { type: "boolean", description: "Overdracht. Defaults to true." },
+        metadata: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description:
+            "Flat Kubernetes-style labels. Values are strings. Expected keys: source, synci.io/transaction-id, synci.io/account-id.",
+        },
       },
       required: ["name", "amount", "date", "person"],
       additionalProperties: false,
@@ -121,7 +145,7 @@ const WRITE_TOOLS = [
   {
     name: "update_expense",
     description:
-      "Change one expense. Send id and only the fields to change. The person, and any tags, must already exist. Sending tags replaces the whole set.",
+      "Change one expense. Send id and only the fields to change. The person, and any tags, must already exist. Sending tags replaces the whole set. metadata is a JSON merge patch: null deletes a key, other keys are set, omitted keys stay.",
     inputSchema: {
       type: "object",
       properties: {
@@ -136,6 +160,12 @@ const WRITE_TOOLS = [
           description: "Replaces the tag set. An empty array clears it. Omit to leave tags unchanged.",
         },
         settled: { type: "boolean", description: "Overdracht." },
+        metadata: {
+          type: "object",
+          additionalProperties: { type: ["string", "null"] },
+          description:
+            "Merge patch. A null value deletes that key. Other given keys are set. Keys that are not mentioned stay as they are.",
+        },
       },
       required: ["id"],
       additionalProperties: false,
@@ -169,6 +199,10 @@ const WRITE_TOOLS = [
 const TOOLS = [...READ_TOOLS, ...WRITE_TOOLS];
 const WRITE_NAMES = new Set(WRITE_TOOLS.map((tool) => tool.name));
 
+export function mcpTools() {
+  return TOOLS;
+}
+
 function b64urlDecode(value: string): Uint8Array | null {
   try {
     const pad = "=".repeat((4 - (value.length % 4)) % 4);
@@ -194,6 +228,7 @@ function expenseJson(row: ExpenseRow): Record<string, unknown> {
     person: row.person,
     settled: row.settled,
     tags: row.tags,
+    metadata: row.metadata,
   };
 }
 
@@ -205,8 +240,21 @@ function whole(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
 
-function fail(message: string): ToolResult {
-  return { text: message, isError: true };
+function fail(message: string, structuredContent?: Record<string, unknown>): ToolResult {
+  return structuredContent
+    ? { text: JSON.stringify(structuredContent), isError: true, structuredContent }
+    : { text: message, isError: true };
+}
+
+function duplicateFail(error: LedgerError): ToolResult {
+  const structuredContent: Record<string, unknown> = {
+    error: "duplicate_source_transaction",
+    message: error.message,
+  };
+  if (error.existingId) {
+    structuredContent.existing_id = error.existingId;
+  }
+  return fail(error.message, structuredContent);
 }
 
 function isFailure(value: ToolResult | object): value is ToolResult {
@@ -253,7 +301,20 @@ async function readFilter(args: Record<string, unknown>): Promise<ExpenseFilter 
       tags = parsed;
     }
   }
-  return { from, to, person: text(args.person), tags };
+  let selector: ExpenseFilter["selector"];
+  if ("selector" in args && args.selector !== undefined && args.selector !== "") {
+    if (typeof args.selector !== "string") {
+      return fail(SELECTOR_ERROR);
+    }
+    const parsed = parseSelector(args.selector);
+    if (!parsed) {
+      return fail(SELECTOR_ERROR);
+    }
+    if (parsed.length > 0) {
+      selector = parsed;
+    }
+  }
+  return { from, to, person: text(args.person), tags, selector };
 }
 
 export async function callTool(
@@ -342,6 +403,14 @@ export async function callTool(
         }
         tags = parsed;
       }
+      let metadata = {};
+      if ("metadata" in args && args.metadata !== undefined) {
+        const parsed = parseMetadata(args.metadata);
+        if (!parsed) {
+          return fail(METADATA_ERROR);
+        }
+        metadata = parsed;
+      }
       const saved = await ledger.addExpense({
         name: expenseName,
         amountCents: amount,
@@ -349,6 +418,7 @@ export async function callTool(
         person,
         settled,
         tags,
+        metadata,
       });
       return { text: JSON.stringify(expenseJson(saved)) };
     }
@@ -368,6 +438,7 @@ export async function callTool(
         person: existing.person,
         settled: existing.settled,
         tags: [...existing.tags],
+        metadata: { ...existing.metadata },
       };
       let changed = false;
       if ("name" in args) {
@@ -421,6 +492,18 @@ export async function callTool(
         next.settled = settled;
         changed = true;
       }
+      if ("metadata" in args) {
+        const patch = parseMetadataPatch(args.metadata);
+        if (!patch) {
+          return fail(METADATA_PATCH_ERROR);
+        }
+        const merged = applyMetadataPatch(existing.metadata, patch);
+        if (!merged) {
+          return fail(METADATA_ERROR);
+        }
+        next.metadata = merged;
+        changed = true;
+      }
       if (!changed) {
         return fail("Send a field to change, such as name.");
       }
@@ -430,6 +513,9 @@ export async function callTool(
     return fail("Unknown tool.");
   } catch (error) {
     if (error instanceof LedgerError) {
+      if (error.code === "duplicate_source_transaction") {
+        return duplicateFail(error);
+      }
       return fail(error.message);
     }
     return fail("The ledger could not complete that request.");
@@ -528,6 +614,7 @@ function rpcResult(id: unknown, result: unknown): Response {
 function toolText(result: ToolResult): unknown {
   return {
     content: [{ type: "text", text: result.text }],
+    ...(result.structuredContent ? { structuredContent: result.structuredContent } : {}),
     ...(result.isError ? { isError: true } : {}),
   };
 }

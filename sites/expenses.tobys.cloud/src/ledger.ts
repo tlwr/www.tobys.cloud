@@ -1,3 +1,5 @@
+import { matchesSelector, type LabelClause, type Metadata } from "./metadata";
+
 export type Named = { id: number; name: string };
 
 export type ExpenseInput = {
@@ -7,9 +9,11 @@ export type ExpenseInput = {
   person: string;
   settled: boolean;
   tags: string[];
+  /** Omit on update to leave the stored map unchanged. */
+  metadata?: Metadata;
 };
 
-export type ExpenseRow = ExpenseInput & { id: number };
+export type ExpenseRow = Omit<ExpenseInput, "metadata"> & { id: number; metadata: Metadata };
 
 export type SummaryRow = { key: string; count: number; amountCents: number };
 
@@ -31,6 +35,8 @@ export type ExpenseFilter = {
   person?: string;
   /** Every tag must be present. An empty list does not filter. */
   tags?: string[];
+  /** Kubernetes equality selector clauses. Every clause must match. */
+  selector?: LabelClause[];
 };
 
 /** Dedupe and sort. Comparison is exact, not case-insensitive. */
@@ -110,18 +116,22 @@ export type SummaryBy = "year" | "person" | "tag";
 
 export type LedgerErrorCode =
   | "duplicate"
+  | "duplicate_source_transaction"
   | "missing_person"
   | "missing_tag"
   | "invalid_tag"
+  | "invalid_metadata"
   | "not_found";
 
 export class LedgerError extends Error {
   readonly code: LedgerErrorCode;
+  readonly existingId?: number;
 
-  constructor(code: LedgerErrorCode, message: string) {
+  constructor(code: LedgerErrorCode, message: string, existingId?: number) {
     super(message);
     this.name = "LedgerError";
     this.code = code;
+    this.existingId = existingId;
   }
 }
 
@@ -163,5 +173,5 @@ export function matchesFilter(row: ExpenseRow, filter: ExpenseFilter): boolean {
       }
     }
   }
-  return true;
+  return matchesSelector(row.metadata, filter.selector);
 }

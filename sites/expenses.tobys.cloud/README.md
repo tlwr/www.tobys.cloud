@@ -6,6 +6,8 @@ Sign-in is auth.tobys.cloud. `expenses:read` opens the site and the connector. `
 
 A tag is lowercase kebab-case, such as `kitchen` or `roof-repair`. Tags are created on their own, and an expense may have several. Names that are not already tags are rejected. Tag totals overlap: an expense with two tags is counted under each. A long expense name is clipped to 48 characters on the list, with the full name on hover. Copying the row keeps the full name.
 
+Each expense has a `metadata` map of Kubernetes-style labels to strings. Existing rows read as `{}`. Expected keys are `source` (`synci`, `ing-csv`, `manual`), `synci.io/transaction-id`, and `synci.io/account-id`. `add_expense` accepts metadata. `update_expense` merge-patches it: a null value deletes that key. `list_expenses` accepts a `selector` such as `source=synci`. A second row with the same `source` and `synci.io/transaction-id` is rejected. The expense page shows metadata as a read-only table.
+
 The expenses list has a bar chart of the same filter. Drag across the bars to set the dates. Each bar is a day, a week, or a month, depending on the span. Hovering a bar shows the total, the number of expenses, and the tags.
 
 The date is the day the row was logged. Amounts are stored as euro cents. Overdracht is the settled flag.

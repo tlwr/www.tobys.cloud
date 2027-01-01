@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatEuros, parseAmount, parseDate, parseTag } from "./fields";
 import { memoryLedger } from "./memory";
-import { callTool } from "./mcp";
+import { callTool, mcpTools } from "./mcp";
 
 describe("amounts", () => {
   it("reads dot decimals and Dutch grouping", () => {
@@ -223,5 +223,173 @@ describe("ledger", () => {
       amount_cents: number;
     }[];
     expect(byYear).toEqual([{ key: "2026", count: 2, amount: "12.50", amount_cents: 1250 }]);
+  });
+
+  it("stores metadata, merge-patches it, and filters with a label selector", async () => {
+    const ledger = memoryLedger();
+    const caller = { email: "toby@toby.codes", write: true };
+    const reader = { email: "toby@toby.codes", write: false };
+    await callTool(ledger, caller, "add_person", { name: "Toby" });
+
+    const tools = mcpTools();
+    const add = tools.find((tool) => tool.name === "add_expense");
+    const update = tools.find((tool) => tool.name === "update_expense");
+    const list = tools.find((tool) => tool.name === "list_expenses");
+    expect(add?.inputSchema.properties).toHaveProperty("metadata");
+    expect(update?.inputSchema.properties).toHaveProperty("metadata");
+    expect(list?.inputSchema.properties).toHaveProperty("selector");
+    expect(update?.description).toContain("merge patch");
+
+    const added = JSON.parse(
+      (
+        await callTool(ledger, caller, "add_expense", {
+          name: "Lamp",
+          amount: "10.00",
+          date: "2026-12-21",
+          person: "Toby",
+          metadata: {
+            source: "synci",
+            "synci.io/transaction-id": "txn-1",
+            "synci.io/account-id": "acc-1",
+          },
+        })
+      ).text,
+    ) as { id: number; metadata: Record<string, string> };
+    expect(added.metadata).toEqual({
+      source: "synci",
+      "synci.io/account-id": "acc-1",
+      "synci.io/transaction-id": "txn-1",
+    });
+    expect(JSON.parse((await callTool(ledger, reader, "get_expense", { id: added.id })).text).metadata).toEqual(
+      added.metadata,
+    );
+
+    const nested = await callTool(ledger, caller, "add_expense", {
+      name: "Bad",
+      amount: "1.00",
+      date: "2026-12-21",
+      person: "Toby",
+      metadata: { source: { nested: true } },
+    });
+    expect(nested.isError).toBe(true);
+
+    const patched = JSON.parse(
+      (
+        await callTool(ledger, caller, "update_expense", {
+          id: added.id,
+          metadata: { source: "manual", "synci.io/account-id": null, note: "kept-later" },
+        })
+      ).text,
+    ) as { metadata: Record<string, string> };
+    expect(patched.metadata).toEqual({
+      note: "kept-later",
+      source: "manual",
+      "synci.io/transaction-id": "txn-1",
+    });
+
+    const renamed = JSON.parse(
+      (await callTool(ledger, caller, "update_expense", { id: added.id, name: "Paint" })).text,
+    ) as { name: string; metadata: Record<string, string> };
+    expect(renamed.name).toBe("Paint");
+    expect(renamed.metadata.source).toBe("manual");
+
+    await callTool(ledger, caller, "add_expense", {
+      name: "Brush",
+      amount: "2.50",
+      date: "2026-12-20",
+      person: "Toby",
+      metadata: { source: "synci", "synci.io/transaction-id": "txn-2" },
+    });
+    await callTool(ledger, caller, "add_expense", {
+      name: "Seeds",
+      amount: "3.00",
+      date: "2026-12-19",
+      person: "Toby",
+    });
+
+    const selected = JSON.parse(
+      (await callTool(ledger, reader, "list_expenses", { selector: "source=synci" })).text,
+    ) as { name: string }[];
+    expect(selected.map((row) => row.name)).toEqual(["Brush"]);
+
+    const byTxn = JSON.parse(
+      (await callTool(ledger, reader, "list_expenses", { selector: "synci.io/transaction-id=txn-1" })).text,
+    ) as { name: string }[];
+    expect(byTxn.map((row) => row.name)).toEqual(["Paint"]);
+
+    const both = JSON.parse(
+      (
+        await callTool(ledger, reader, "list_expenses", {
+          selector: "source=synci,synci.io/transaction-id=txn-2",
+        })
+      ).text,
+    ) as { name: string }[];
+    expect(both.map((row) => row.name)).toEqual(["Brush"]);
+
+    const notManual = JSON.parse(
+      (await callTool(ledger, reader, "list_expenses", { selector: "source!=manual" })).text,
+    ) as { name: string }[];
+    expect(notManual.map((row) => row.name).sort()).toEqual(["Brush", "Seeds"]);
+
+    const hasSource = JSON.parse(
+      (await callTool(ledger, reader, "list_expenses", { selector: "source" })).text,
+    ) as { name: string }[];
+    expect(hasSource.map((row) => row.name).sort()).toEqual(["Brush", "Paint"]);
+
+    expect((await callTool(ledger, reader, "list_expenses", { selector: "Not A Key=1" })).isError).toBe(true);
+  });
+
+  it("rejects a duplicate source transaction with the existing expense id", async () => {
+    const ledger = memoryLedger();
+    const caller = { email: "toby@toby.codes", write: true };
+    await callTool(ledger, caller, "add_person", { name: "Toby" });
+    const first = JSON.parse(
+      (
+        await callTool(ledger, caller, "add_expense", {
+          name: "Lamp",
+          amount: "10.00",
+          date: "2026-12-21",
+          person: "Toby",
+          metadata: { source: "synci", "synci.io/transaction-id": "txn-1" },
+        })
+      ).text,
+    ) as { id: number };
+
+    const duplicate = await callTool(ledger, caller, "add_expense", {
+      name: "Lamp copy",
+      amount: "10.00",
+      date: "2026-12-22",
+      person: "Toby",
+      metadata: { source: "synci", "synci.io/transaction-id": "txn-1" },
+    });
+    expect(duplicate.isError).toBe(true);
+    expect(duplicate.structuredContent).toMatchObject({
+      error: "duplicate_source_transaction",
+      existing_id: first.id,
+    });
+    expect(duplicate.text).toContain("Duplicate source transaction");
+    expect(duplicate.text).toContain(String(first.id));
+    expect(duplicate.text).not.toContain("could not complete");
+
+    const other = JSON.parse(
+      (
+        await callTool(ledger, caller, "add_expense", {
+          name: "Brush",
+          amount: "2.50",
+          date: "2026-12-20",
+          person: "Toby",
+          metadata: { source: "ing-csv" },
+        })
+      ).text,
+    ) as { id: number };
+    const clash = await callTool(ledger, caller, "update_expense", {
+      id: other.id,
+      metadata: { source: "synci", "synci.io/transaction-id": "txn-1" },
+    });
+    expect(clash.isError).toBe(true);
+    expect(clash.structuredContent).toMatchObject({
+      error: "duplicate_source_transaction",
+      existing_id: first.id,
+    });
   });
 });
